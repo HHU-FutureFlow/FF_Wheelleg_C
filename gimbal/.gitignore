@@ -1,0 +1,89 @@
+# Prerequisites
+*.d
+
+# Object files
+*.o
+*.ko
+*.obj
+*.elf
+
+# Linker output
+*.ilk
+*.map
+*.exp
+
+# Precompiled Headers
+*.gch
+*.pch
+
+# Libraries
+*.la
+*.lo
+
+# Shared objects (inc. Windows DLLs)
+*.dll
+*.so
+*.so.*
+*.dylib
+
+# Executables
+*.exe
+*.out
+*.app
+*.i*86
+*.x86_64
+
+# Debug files
+*.dSYM/
+*.su
+*.idb
+*.pdb
+
+# Kernel Module Compile Results
+*.mod*
+*.cmd
+.tmp_versions/
+modules.order
+Module.symvers
+Mkfile.old
+dkms.conf
+build
+./idea
+.vscode/.cortex-debug.peripherals.state.json
+.vscode/.cortex-debug.registers.state.json
+*.jdebug*
+
+tools/
+.vscode/
+vscode/
+
+# Local tool installations and generated workspace files
+/tool/
+/.tools/
+/compile_commands.json
+/debug.log
+
+# lqr_v2 design toolchain
+__pycache__/
+*.pyc
+
+# EmberProbe capture dumps
+.workbuddy_*.ndjson
+
+# Agent working memory (local-only; AGENTS.md keeps the paths as handover entries)
+.agents/memory/
+
+# Local EmberProbe plugin and raw captures
+/.agents/skills/_emberprobe/
+/.agents/skills/mcu-chip-info/
+/.agents/skills/mcu-config/
+/.agents/skills/mcu-cubemx/
+/.agents/skills/mcu-debug-control/
+/.agents/skills/mcu-elf-analyze/
+/.agents/skills/mcu-fault-analyzer/
+/.agents/skills/mcu-flash/
+/.agents/skills/mcu-peripheral-debug/
+/.agents/skills/mcu-rtos/
+/.agents/skills/mcu-rtt/
+/.agents/skills/mcu-variables/
+/emberprobe-live-*.csv
