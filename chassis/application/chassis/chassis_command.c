@@ -5,6 +5,19 @@
 
 _Static_assert(sizeof(Chassis_Ctrl_Cmd_s) <= CAN_COMM_MAX_BUFFSIZE, "CANComm command too large");
 static CANCommInstance *chassis_cmd_can;
+static volatile float yaw_rate;
+static volatile uint8_t yaw_permitted;
+
+// 仅接收任务消费 CANComm 快照，独立控制任务读取本地副本。
+uint8_t ChassisYawCommand(float *rate)
+{
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    *rate = yaw_rate;
+    uint8_t allowed = yaw_permitted && CANCommIsOnline(chassis_cmd_can);
+    __set_PRIMASK(mask);
+    return allowed;
+}
 static uint8_t received;
 
 void ChassisCommandInit(void)
@@ -43,6 +56,11 @@ uint8_t ChassisCommandReceive(Chassis_Ctrl_Cmd_s *cmd)
         *cmd = (Chassis_Ctrl_Cmd_s){.chassis_mode = CHASSIS_NO_FOLLOW,
                                    .park_command = CHASSIS_PARK_LINK_LOST,
                                    .jump_command = CHASSIS_JUMP_CANCEL};
+    const uint32_t saved = __get_PRIMASK();
+    __disable_irq();
+    yaw_rate = cmd->yaw_speed_ref;
+    yaw_permitted = received && cmd->yaw_enable == 1u && yaw_rate >= -1 && yaw_rate <= 1;
+    __set_PRIMASK(saved);
     return first;
 }
 #endif

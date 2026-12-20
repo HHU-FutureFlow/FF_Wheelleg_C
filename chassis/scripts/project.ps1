@@ -4,13 +4,15 @@ param(
     [string]$Action = "build",
     [ValidateSet("Debug", "Release", "RelWithDebInfo", "MinSizeRel")]
     [string]$BuildType = "Debug",
-    [switch]$BenchDebug
+    [switch]$BenchDebug,
+    [ValidateSet("Gimbal", "Chassis")]
+    [string]$BenchTarget = "Chassis"
 )
 
 $ErrorActionPreference = "Stop"
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
-$BuildSubdirectory = if ($BenchDebug) { "build/bench-debug" } else { "build" }
+$BuildSubdirectory = if ($BenchDebug -and $BenchTarget -eq "Gimbal") { "build/bench-gimbal" } elseif ($BenchDebug) { "build/bench-debug" } else { "build" }
 $BuildDirectory = Join-Path $ProjectRoot $BuildSubdirectory
 $BenchMode = if ($BenchDebug) { "ON" } else { "OFF" }
 $TargetName = "basic_framework"
@@ -135,7 +137,7 @@ function Configure-Project {
     New-Item -ItemType Directory -Path $BuildDirectory -Force | Out-Null
     Reset-StaleCMakeCache
 
-    & $cmake -S $ProjectRoot -B $BuildDirectory -G Ninja "-DCMAKE_BUILD_TYPE=$BuildType" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DWHEELLEG_DEBUG_MODE=$BenchMode"
+    & $cmake -S $ProjectRoot -B $BuildDirectory -G Ninja "-DCMAKE_BUILD_TYPE=$BuildType" "-DCMAKE_MAKE_PROGRAM=$ninja" "-DWHEELLEG_DEBUG_MODE=$BenchMode" "-DBENCH_TARGET=$BenchTarget"
     if ($LASTEXITCODE -ne 0) {
         throw "CMake configure failed with exit code: $LASTEXITCODE"
     }

@@ -35,7 +35,9 @@ void RobotInit()
 #else
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDInit();
-    // GimbalInit();
+#ifdef GIMBAL_BOARD
+    GimbalPitchInit();
+#endif
     // ShootInit();
 #endif
 

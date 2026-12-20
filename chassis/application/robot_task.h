@@ -25,6 +25,24 @@
 #include "chassis.h"
 #endif
 
+#if defined(CHASSIS_BOARD) && (!WHEELLEG_DEBUG_MODE || GIMBAL_BENCH)
+#include "gimbal_yaw.h"
+static void StartYawTask(void const *argument)
+{
+    (void)argument;
+    TickType_t wake = xTaskGetTickCount();
+    for (;;)
+    {
+#if GIMBAL_BENCH
+        DebugModeTask();
+#else
+        GimbalYawControl();
+#endif
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(2));
+    }
+}
+#endif
+
 osThreadId insTaskHandle;
 osThreadId robotTaskHandle;
 osThreadId motorTaskHandle;
@@ -51,8 +69,10 @@ void OSTaskInit()
     // // 后续修改为读取传感器数据准备好的中断处理,
 
 #endif
+#if !GIMBAL_BENCH
     osThreadDef(motortask, StartMOTORTASK, osPriorityNormal, 0, 256);
     motorTaskHandle = osThreadCreate(osThread(motortask), NULL);
+#endif
 
     osThreadDef(daemontask, StartDAEMONTASK, osPriorityNormal, 0, 128);
     daemonTaskHandle = osThreadCreate(osThread(daemontask), NULL);
@@ -65,7 +85,7 @@ void OSTaskInit()
     /* 平衡底盘必须 1 kHz：LQR 的延迟裕度和控制周期强相关。
      * 200 Hz(5ms) 下额外链路延迟只要 2ms 就发散，1 kHz 能容忍 8ms。
      * 详见 lqr_sim/delay_check.py 与 README.md。 */
-#if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
+#if !GIMBAL_BENCH && (defined(ONE_BOARD) || defined(CHASSIS_BOARD))
 #if WHEELLEG_DEBUG_MODE
     /* 保留台架姿态观测的额外栈空间。普通底盘沿用已验证配置。 */
     osThreadDef(chassistask, StartCHASSISTASK, osPriorityAboveNormal, 0, 2048);
@@ -80,6 +100,10 @@ void OSTaskInit()
     osThreadDef(uitask, StartUITASK, osPriorityNormal, 0, 512);
     uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
 
+#endif
+#if defined(CHASSIS_BOARD) && (!WHEELLEG_DEBUG_MODE || GIMBAL_BENCH)
+    osThreadDef(yawtask, StartYawTask, osPriorityAboveNormal, 0, 512);
+    if (!osThreadCreate(osThread(yawtask), NULL)) Error_Handler();
 #endif
     DMMotorControlInit();
 }
@@ -159,7 +183,7 @@ __attribute__((noreturn)) void StartROBOTTASK(void const *argument)
  * 为什么单独开一个任务而不是把 RobotTask 提到 1kHz:
  *   RobotTask 里还有 GimbalTask/ShootTask/RobotCMDTask,一起提速会白吃 CPU 和抖动;
  *   只有平衡环对延迟敏感,所以只把这一个摘出来。 */
-#if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
+#if !GIMBAL_BENCH && (defined(ONE_BOARD) || defined(CHASSIS_BOARD))
 __attribute__((noreturn)) void StartCHASSISTASK(void const *argument)
 {
     static float chassis_dt;

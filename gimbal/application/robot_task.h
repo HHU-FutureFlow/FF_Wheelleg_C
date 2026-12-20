@@ -25,6 +25,26 @@
 #include "chassis.h"
 #endif
 
+#if defined(GIMBAL_BOARD)
+#include "gimbal_pitch.h"
+
+// 速度滤波、陷波与前馈均按 2 ms 设计。
+static void StartPitchTask(void const *argument)
+{
+    (void)argument;
+    TickType_t wake = xTaskGetTickCount();
+    for (;;)
+    {
+#if GIMBAL_BENCH
+        DebugModeTask();
+#else
+        GimbalPitchControl();
+#endif
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(2));
+    }
+}
+#endif
+
 osThreadId insTaskHandle;
 osThreadId robotTaskHandle;
 osThreadId motorTaskHandle;
@@ -51,13 +71,15 @@ void OSTaskInit()
     // // 后续修改为读取传感器数据准备好的中断处理,
 
 #endif
+#if !GIMBAL_BENCH
     osThreadDef(motortask, StartMOTORTASK, osPriorityNormal, 0, 256);
     motorTaskHandle = osThreadCreate(osThread(motortask), NULL);
+#endif
 
     osThreadDef(daemontask, StartDAEMONTASK, osPriorityNormal, 0, 128);
     daemonTaskHandle = osThreadCreate(osThread(daemontask), NULL);
 
-#if !WHEELLEG_DEBUG_MODE
+#if !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH
     osThreadDef(robottask, StartROBOTTASK, osPriorityNormal, 0, 1024);
     robotTaskHandle = osThreadCreate(osThread(robottask), NULL);
 #endif
@@ -80,6 +102,11 @@ void OSTaskInit()
     osThreadDef(uitask, StartUITASK, osPriorityNormal, 0, 512);
     uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
 
+#endif
+#if defined(GIMBAL_BOARD)
+    osThreadDef(pitchtask, StartPitchTask, osPriorityAboveNormal, 0, 512);
+    if (osThreadCreate(osThread(pitchtask), NULL) == NULL)
+        Error_Handler();
 #endif
     DMMotorControlInit();
 }

@@ -34,6 +34,14 @@
 #define WHEELLEG_VT02_FALLBACK 1 /* SBUS/DBUS 离线时允许 VT‑02 接管，设为 0 可关闭 */
 
 /* CMake 的台架构建注入 1；默认入口使用普通固件。 */
+#define BENCH_TARGET_NONE 0
+#define BENCH_TARGET_CHASSIS 1
+#define BENCH_TARGET_GIMBAL 2
+#ifndef WHEELLEG_BENCH_TARGET
+#define WHEELLEG_BENCH_TARGET BENCH_TARGET_NONE
+#endif
+#define GIMBAL_BENCH (WHEELLEG_DEBUG_MODE && WHEELLEG_BENCH_TARGET == BENCH_TARGET_GIMBAL)
+
 #ifndef WHEELLEG_DEBUG_MODE
 #define WHEELLEG_DEBUG_MODE 0
 #endif
@@ -238,12 +246,14 @@ typedef struct
     uint32_t step_window_request; /* SBUS SW1 有效上→下时递增，底盘消费一次 */
     uint8_t jump_command;        /* chassis_jump_cmd_e，SBUS 跳跃按住、松杆或取消 */
     uint8_t park_command;        /* chassis_park_cmd_e，SWA 可控停放请求及 SBUS 掉线锁存 */
-    int8_t spin_command;         /* 小陀螺: 0=关, +1=左转陀螺, -1=右转陀螺(右杆水平推满两端触发) */
+    int8_t spin_command;         /* 小陀螺: 0=关, +1=左转陀螺, -1=右转陀螺(当前 SBUS 未映射) */
     uint8_t rc_forward;           /* chassis_rc_forward_e，纵向摇杆过低通前的状态 */
 
+    float yaw_speed_ref; // 左正，rad/s
+    uint8_t yaw_enable;   // 遥控在线且 SW0 已解锁
 } Chassis_Ctrl_Cmd_s;
 #if defined(CHASSIS_BOARD) || defined(GIMBAL_BOARD)
-_Static_assert(sizeof(Chassis_Ctrl_Cmd_s) == 33, "Chassis CAN protocol mismatch");
+_Static_assert(sizeof(Chassis_Ctrl_Cmd_s) == 38, "Chassis CAN protocol mismatch");
 #endif
 
 // cmd发布的云台控制数据,由gimbal订阅

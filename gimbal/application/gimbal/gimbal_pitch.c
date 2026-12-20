@@ -1,0 +1,250 @@
+// 来源 application.1/gimbal/gimbal.c，保留所有实验开关关闭时的 Pitch 路径。
+// 标定说明沿用原文件。init_flag 仅表示收到过首帧，不能判定反馈是否超时。
+#include "gimbal_pitch.h"
+#include "dmmotor.h"
+#include "robot_cmd.h"
+#include "pitch_feedforward.h"
+#include "pitch_filter.h"
+#include "dm4310_config.h"
+#include "robot_def.h"
+#if GIMBAL_BENCH
+#include "pitch_test.h"
+#endif
+#include <math.h>
+
+#define GIMBAL_PITCH_CAN_ID 7 // pitch 电机 CAN ID
+static DMMotorInstance *pitch_motor;
+
+volatile float pitch_target_angle = 0.0f;      // pitch 目标角度，rad（水平为 0，上仰为正）
+volatile float pitch_zero_angle = -2.7281227f; // 现场水平时读到的原始角度，作为水平 0° 基准，rad
+volatile int8_t pitch_sign = 1;               // 角度/力矩统一方向（2026-12-19 零力矩标定：旧的 pitch_sign=-1 下俯为正，反了；+1 后上仰为正）
+volatile float pitch_angle_kp = 4.0f;          // 角度环 Kp
+volatile float pitch_angle_ki = 0.0f;          // 角度环 Ki
+volatile float pitch_angle_kd = 0.0f;          // 角度环 Kd
+volatile float pitch_speed_kp = 1.2f;          // 速度环 Kp（0.85→1.2，净阻尼就是 Kp，提到 1.2 压 8/16 Hz 纹波）
+volatile float pitch_speed_ki = 0.0f;          // 速度环 Ki（1.0→0：稳态由 FF 负责，Ki 只剩 WAIT 期积分+0.054 抬高起步超调）
+volatile float pitch_speed_kd = 0.0f;          // 速度环 Kd
+volatile float pitch_angle_max_speed = 2.0f;   // 外环输出限幅，rad/s
+volatile float pitch_torque_max = 2.0f; // N·m
+
+/* 限位预警/刹车：停止距离 s_stop = v²/(2a) + |v|·T_delay，a=(T_brake−重力−摩擦)/J。
+ * 预警线 x_warn = x_limit ∓ (v_max²/(2a) + v_max·T_delay + margin)。 */
+volatile float pitch_limit_max = 0.582f;    // 机械上限位实测值，rad（2026-12-19 零力矩标定：上仰停点）
+volatile float pitch_limit_min = -0.601f;   // 机械下限位实测值，rad（2026-12-19 零力矩标定：下俯停点）
+volatile float pitch_limit_margin = 0.02f;  // 预警额外余量，rad
+volatile float pitch_limit_delay_s = 0.02f; // 刹车生效延迟，s
+volatile float pitch_brake_torque = 0.8f;   // 刹车时反向力矩，N·m
+volatile float pitch_limit_a_brake;         // 估算刹车减速度，rad/s²
+volatile float pitch_warn_angle_max;        // 上限预警线，rad
+volatile float pitch_warn_angle_min;        // 下限预警线，rad
+volatile float pitch_stop_dist;             // 当前速度需要的停止距离，rad
+volatile uint8_t pitch_limit_warn;          // 1=进入预警区
+volatile uint8_t pitch_limit_brake;         // 1=正在刹车
+
+volatile float pitch_debug_angle_err;  // 角度误差，rad
+volatile float pitch_debug_speed_err;  // 速度误差 = 速度目标 - 实测速度，rad/s
+volatile float pitch_debug_speed_ref;  // 角度环输出/速度目标，rad/s
+volatile float pitch_debug_torque;     // 速度环输出/下发力矩，N·m
+
+static PIDInstance pitch_angle_pid; // pitch 角度外环
+static PIDInstance pitch_speed_pid; // pitch 速度内环
+
+void GimbalPitchInit(void)
+{
+    Motor_Init_Config_s config = {
+        .can_init_config = {
+            .can_handle = &hcan2,       // Pitch 使用 CAN2
+            .tx_id = GIMBAL_PITCH_CAN_ID, // pitch 电机控制/反馈 CAN ID
+            .rx_id = GIMBAL_PITCH_CAN_ID, // pitch 电机反馈 CAN ID
+        },
+        .controller_setting_init_config = {
+            .motor_reverse_flag = MOTOR_DIRECTION_NORMAL, // 电机方向不反向，方向由 pitch_sign 控制
+            .angle_feedback_source = MOTOR_FEED,          // 角度反馈来自电机自身
+            .speed_feedback_source = MOTOR_FEED,          // 速度反馈来自电机自身
+        },
+    };
+    pitch_motor = DMMotorInitWithRange(&config, &dm4310_range);
+    DMMotorStop(pitch_motor);
+    DMMotorSetCtrlMode(pitch_motor, DM_CTRL_TORQUE); // 串级 PID 计算后以力矩模式下发
+
+    PID_Init_Config_s pitch_angle_cfg = {
+        .Kp = pitch_angle_kp,
+        .Ki = pitch_angle_ki,
+        .Kd = pitch_angle_kd,
+        .MaxOut = pitch_angle_max_speed,
+        .DeadBand = 0.0f,
+        .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
+        .IntegralLimit = pitch_angle_max_speed,
+    };
+    PIDInit(&pitch_angle_pid, &pitch_angle_cfg);
+
+    PID_Init_Config_s pitch_speed_cfg = {
+        .Kp = pitch_speed_kp,
+        .Ki = pitch_speed_ki,
+        .Kd = pitch_speed_kd,
+        .MaxOut = pitch_torque_max,
+        .DeadBand = 0.0f,
+        .Improve = PID_Trapezoid_Intergral | PID_Integral_Limit | PID_Derivative_On_Measurement,
+        .IntegralLimit = pitch_torque_max,
+    };
+    PIDInit(&pitch_speed_pid, &pitch_speed_cfg);
+
+    PitchFilterInit();
+}
+
+static void PitchReset(uint8_t online, float angle)
+{
+    DMMotorStop(pitch_motor);
+    DMMotorSetRef(pitch_motor, 0);
+    if (online && isfinite(angle))
+        pitch_target_angle = angle; // 未使能时目标跟随当前角度，使能瞬间不产生冲击
+    else
+        pitch_target_angle = 0.0f; // 未收到反馈前不能把无效角度当目标
+    PIDReset(&pitch_angle_pid);
+    PIDReset(&pitch_speed_pid);
+    PitchFeedforwardReset();
+    pitch_debug_ff = 0.0f;
+    pitch_limit_warn = 0;
+    pitch_limit_brake = 0;
+    pitch_stop_dist = 0.0f;
+    pitch_debug_angle_err = 0.0f;
+    pitch_debug_speed_err = 0.0f;
+    pitch_debug_speed_ref = 0.0f;
+    pitch_debug_torque = 0.0f;
+    PitchFilterReset();
+}
+
+static void PitchUpdatePID(float max_speed, float max_torque)
+{
+    pitch_angle_pid.Kp = pitch_angle_kp;
+    pitch_angle_pid.Ki = pitch_angle_ki;
+    pitch_angle_pid.Kd = pitch_angle_kd;
+    pitch_angle_pid.MaxOut = max_speed;
+    pitch_angle_pid.IntegralLimit = max_speed;
+    pitch_speed_pid.Kp = pitch_speed_kp;
+    pitch_speed_pid.Ki = pitch_speed_ki;
+    pitch_speed_pid.Kd = pitch_speed_kd;
+    pitch_speed_pid.MaxOut = max_torque;
+    pitch_speed_pid.IntegralLimit = max_torque;
+}
+
+static float PitchBrake(float torque, float angle, float velocity, float max_speed, uint8_t brake)
+{
+    const float a_brake =
+        (pitch_brake_torque - pitch_ff_gravity_max - pitch_ff_friction) / pitch_ff_inertia;
+    if (a_brake > 1.0f)
+    {
+        pitch_limit_a_brake = a_brake;
+        const float stop_full =
+            (max_speed * max_speed) / (2.0f * a_brake) + max_speed * pitch_limit_delay_s;
+        pitch_warn_angle_max = pitch_limit_max - (stop_full + pitch_limit_margin);
+        pitch_warn_angle_min = pitch_limit_min + (stop_full + pitch_limit_margin);
+        pitch_limit_warn = 0; // 预警线已停用（只在速度测试里判，现在走串级）
+
+        const float v = fabsf(velocity);
+        pitch_stop_dist = (v * v) / (2.0f * a_brake) + v * pitch_limit_delay_s;
+        // 只在朝限位运动时判刹车，从限位出发向上/下不误触
+        const uint8_t brake_near_max =
+            (pitch_limit_max - angle <= pitch_stop_dist) && (velocity > 0.01f);
+        const uint8_t brake_near_min =
+            (angle - pitch_limit_min <= pitch_stop_dist) && (velocity < -0.01f);
+        if (brake || brake_near_max || brake_near_min)
+        {
+            pitch_limit_brake = 1;
+            if (velocity > 0.03f)
+                torque = -pitch_brake_torque;
+            else if (velocity < -0.03f)
+                torque = pitch_brake_torque;
+            else
+                torque = 0.0f;
+        }
+        else
+        {
+            pitch_limit_brake = 0;
+        }
+    }
+    return torque;
+}
+
+void GimbalPitchControl(void)
+{
+    if (pitch_motor == NULL)
+        return;
+
+    const uint8_t online = pitch_motor->measure.init_flag &&
+                           DaemonIsOnline(pitch_motor->motor_daemon);
+    const float raw_angle = pitch_motor->measure.total_position; // pitch 原始角度，rad
+    const float raw_velocity = pitch_motor->measure.velocity;    // pitch 原始速度，rad/s
+    const float angle = (float)pitch_sign * (raw_angle - pitch_zero_angle); // 水平为 0、上仰为正的角度，rad
+    const float velocity = (float)pitch_sign * raw_velocity;                // 同方向的速度，rad/s
+    static uint8_t active;
+    uint8_t permitted = dm4310_calibrated && online && RobotCMDPitchPermitted() &&
+                        isfinite(angle) && isfinite(velocity) && (pitch_sign == 1 || pitch_sign == -1) &&
+                        pitch_limit_min < pitch_limit_max && pitch_ff_inertia > 0 &&
+                        isfinite(pitch_angle_max_speed) && pitch_angle_max_speed > 0 &&
+                        isfinite(pitch_torque_max) && pitch_torque_max > 0;
+#if GIMBAL_BENCH
+    AxisTestInput test = PitchTestUpdate(permitted, angle, velocity);
+    permitted = permitted && test.mode != TEST_IDLE;
+#endif
+    if (!permitted || !active)
+    {
+        active = permitted;
+        PitchReset(online, angle);
+        return;
+    }
+
+    const float max_speed = fabsf(pitch_angle_max_speed);
+    const float max_torque = fabsf(pitch_torque_max);
+    PitchUpdatePID(max_speed, max_torque);
+    float speed_ref = 0, torque = 0, ff_torque = 0;
+    uint8_t brake = 0;
+#if GIMBAL_BENCH
+    brake = test.brake;
+    if (test.mode == TEST_INERTIA || test.mode == TEST_RAMP)
+    {
+        pitch_target_angle = angle;
+        torque = test.value;
+    }
+    else
+#endif
+    {
+#if GIMBAL_BENCH
+        if (test.mode == TEST_SPEED)
+        {
+            pitch_target_angle = angle;
+            speed_ref = fmaxf(-max_speed, fminf(test.value, max_speed));
+        }
+        else
+#endif
+        {
+#if GIMBAL_BENCH
+            if (test.mode == TEST_STEP || test.mode == TEST_SINE)
+                pitch_target_angle = test.value;
+            else
+#endif
+                pitch_target_angle += RobotCMDPitchRate() * 0.002f;
+            pitch_target_angle = fminf(pitch_limit_max, fmaxf(pitch_limit_min, pitch_target_angle));
+            speed_ref = PIDCalculate(&pitch_angle_pid, angle, pitch_target_angle);
+        }
+        const float filtered = PitchFilter(velocity);
+        torque = PIDCalculate(&pitch_speed_pid, filtered, speed_ref);
+        ff_torque = PitchFeedforward(angle, velocity, speed_ref);
+        torque += ff_torque;
+    }
+
+    pitch_debug_angle_err = pitch_target_angle - angle;
+    torque = PitchBrake(torque, angle, velocity, max_speed, brake);
+    if (!isfinite(torque) || !isfinite(max_torque) ||
+        (angle >= pitch_limit_max && torque > 0) || (angle <= pitch_limit_min && torque < 0))
+        torque = 0;
+    torque = fmaxf(-max_torque, fminf(torque, max_torque));
+    /* 先更新目标，避免重新使能时发送旧力矩。 */
+    DMMotorSetRef(pitch_motor, (float)pitch_sign * torque);
+    DMMotorEnable(pitch_motor);
+
+    pitch_debug_speed_ref = speed_ref;
+    pitch_debug_speed_err = speed_ref - velocity;
+    pitch_debug_torque = (float)pitch_sign * torque;
+    pitch_debug_ff = (float)pitch_sign * ff_torque;
+}

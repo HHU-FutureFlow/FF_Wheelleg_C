@@ -6,7 +6,9 @@
 #include "motor_def.h"
 #include "daemon.h"
 
-#define DM_MOTOR_CNT 4
+#define DM_MOTOR_CNT 5
+// 实例独立的 MIT 对称量程，单位 rad、rad/s、N·m。
+typedef struct { float p_max, v_max, t_max; } DMMotorRange_s;
 
 #define DM_P_MIN  (-12.5f)
 #define DM_P_MAX  12.5f
@@ -50,6 +52,7 @@ typedef enum
 
 typedef struct 
 {
+    DMMotorRange_s range;
     DM_Motor_Measure_s measure;
     Motor_Control_Setting_s motor_settings;
     PIDInstance current_PID;
@@ -85,6 +88,7 @@ typedef enum
 
 
 
+DMMotorInstance *DMMotorInitWithRange(Motor_Init_Config_s *config, const DMMotorRange_s *range);
 DMMotorInstance *DMMotorInit(Motor_Init_Config_s *config);
 
 void DMMotorSetRef(DMMotorInstance *motor, float ref);

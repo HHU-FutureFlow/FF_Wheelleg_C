@@ -154,6 +154,10 @@ modules/can_comm/can_comm.c \
 modules/message_center/message_center.c \
 modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
+application/gimbal/gimbal_pitch.c \
+application/gimbal/pitch_filter.c \
+application/gimbal/pitch_feedforward.c \
+application/gimbal/dm4310_config.c \
 application/gimbal/gimbal.c \
 application/chassis/chassis.c \
 application/chassis/chassis_friction.c \
