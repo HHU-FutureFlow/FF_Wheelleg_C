@@ -8,6 +8,55 @@
 static CANInstance *can_instance[CAN_MX_REGISTER_CNT] = {NULL};
 static uint8_t idx;
 
+/* 临时调试（2026-12-20）：CAN1 嗅探，看总线上到底有哪些标准帧 ID。
+ * 用全接收过滤器（bank 13, FIFO0）把 CAN1 上所有帧引进来，再逐个去重记录。 */
+volatile uint32_t can1_sniff_cnt;         // 去重后记录到的 ID 个数
+volatile uint32_t can1_sniff_total;       // 收到过的标准帧总数
+volatile uint32_t can1_sniff_id[16];      // 记录到的标准帧 ID
+volatile uint32_t can1_sniff_n[16];       // 每个 ID 的帧数
+
+static void Can1Sniff(uint32_t std_id)
+{
+    can1_sniff_total++;
+    for (uint32_t i = 0; i < can1_sniff_cnt; ++i)
+    {
+        if (can1_sniff_id[i] == std_id)
+        {
+            can1_sniff_n[i]++;
+            return;
+        }
+    }
+    if (can1_sniff_cnt < 16u)
+    {
+        can1_sniff_id[can1_sniff_cnt] = std_id;
+        can1_sniff_n[can1_sniff_cnt] = 1u;
+        can1_sniff_cnt++;
+    }
+}
+
+/* 临时调试（2026-12-20）：对 CAN1 上候选 ID 各发一帧达妙“进入电机模式”指令，
+ * 看哪个 ID 会回话（避开腿电机的 2/3/4/5）。 */
+void Can1SniffSweep(void)
+{
+    static const uint32_t ids[] = {1, 6, 7, 8, 9, 10};
+    uint8_t data[8] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFC};
+    for (size_t k = 0; k < sizeof(ids) / sizeof(ids[0]); ++k)
+    {
+        CAN_TxHeaderTypeDef hdr = {0};
+        hdr.StdId = ids[k];
+        hdr.IDE = CAN_ID_STD;
+        hdr.RTR = CAN_RTR_DATA;
+        hdr.DLC = 8;
+        uint32_t mailbox;
+        const uint32_t t0 = (uint32_t)DWT_GetTimeline_ms();
+        while (HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) == 0u &&
+               ((uint32_t)DWT_GetTimeline_ms() - t0) < 5u)
+        {
+        }
+        HAL_CAN_AddTxMessage(&hcan1, &hdr, data, &mailbox);
+    }
+}
+
 static uint32_t CANPackFilterWord(uint32_t id, uint32_t id_type, uint32_t rtr)
 {
     if (id_type == CAN_ID_EXT)
@@ -66,6 +115,22 @@ static void CANServiceInit(void)
     HAL_CAN_Start(&hcan2);
     HAL_CAN_ActivateNotification(&hcan2, CAN_IT_RX_FIFO0_MSG_PENDING);
     HAL_CAN_ActivateNotification(&hcan2, CAN_IT_RX_FIFO1_MSG_PENDING);
+
+    /* 临时调试：CAN1 全接收过滤器（bank 13，FIFO0），呷探总线实际有谁 */
+    {
+        CAN_FilterTypeDef sniff_filter = {0};
+        sniff_filter.FilterMode = CAN_FILTERMODE_IDMASK;
+        sniff_filter.FilterScale = CAN_FILTERSCALE_32BIT;
+        sniff_filter.FilterFIFOAssignment = CAN_RX_FIFO0;
+        sniff_filter.SlaveStartFilterBank = 14;
+        sniff_filter.FilterBank = 13;
+        sniff_filter.FilterActivation = CAN_FILTER_ENABLE;
+        sniff_filter.FilterIdHigh = 0;
+        sniff_filter.FilterIdLow = 0;
+        sniff_filter.FilterMaskIdHigh = 0;
+        sniff_filter.FilterMaskIdLow = 0;
+        HAL_CAN_ConfigFilter(&hcan1, &sniff_filter);
+    }
 }
 
 CANInstance *CANRegister(CAN_Init_Config_s *config)
@@ -165,6 +230,9 @@ static void CANFIFOxCallback(CAN_HandleTypeDef *_hcan, uint32_t fifox)
     while (HAL_CAN_GetRxFifoFillLevel(_hcan, fifox))
     {
         HAL_CAN_GetRxMessage(_hcan, fifox, &rxconf, can_rx_buff);
+
+        if (_hcan == &hcan1 && rxconf.IDE == CAN_ID_STD)
+            Can1Sniff(rxconf.StdId); // 临时调试：记录 CAN1 上看到的标准帧 ID
 
         if (_hcan == &hcan1 && rxconf.IDE == CAN_ID_EXT)
         {

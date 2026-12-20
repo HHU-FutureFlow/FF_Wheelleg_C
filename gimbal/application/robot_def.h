@@ -298,6 +298,7 @@ typedef struct
     uint8_t rest_heat;           // 剩余枪口热量
     Bullet_Speed_e bullet_speed; // 弹速限制
     Enemy_Color_e enemy_color;   // 0 for blue, 1 for red
+    float chassis_yaw;           // 底盘在地面系的 yaw，rad（轮腿 INS 解算）
 
 } Chassis_Upload_Data_s;
 
