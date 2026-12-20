@@ -25,12 +25,17 @@
 #include "chassis.h"
 #endif
 
+#if !WHEELLEG_DEBUG_MODE && (defined(ONE_BOARD) || defined(GIMBAL_BOARD))
+#include "gimbal.h"
+#endif
+
 osThreadId insTaskHandle;
 osThreadId robotTaskHandle;
 osThreadId motorTaskHandle;
 osThreadId daemonTaskHandle;
 osThreadId uiTaskHandle;
 osThreadId chassisTaskHandle;
+osThreadId gimbalCtrlTaskHandle;
 
 void StartINSTASK(void const *argument);
 void StartMOTORTASK(void const *argument);
@@ -38,6 +43,7 @@ void StartDAEMONTASK(void const *argument);
 void StartROBOTTASK(void const *argument);
 void StartUITASK(void const *argument);
 void StartCHASSISTASK(void const *argument);
+void StartGIMBALCTRLTASK(void const *argument);
 
 /**
  * @brief 初始化机器人任务,所有持续运行的任务都在这里初始化
@@ -80,6 +86,12 @@ void OSTaskInit()
     osThreadDef(uitask, StartUITASK, osPriorityNormal, 0, 512);
     uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
 
+#endif
+
+#if !WHEELLEG_DEBUG_MODE && defined(GIMBAL_BOARD)
+    /* pitch 串级 PID 与 DM4310 控制帧同周期 500Hz，比 RobotCMD 的 5ms 更快。 */
+    osThreadDef(gimbalctrltask, StartGIMBALCTRLTASK, osPriorityAboveNormal, 0, 512);
+    gimbalCtrlTaskHandle = osThreadCreate(osThread(gimbalctrltask), NULL);
 #endif
     DMMotorControlInit();
 }
@@ -193,3 +205,15 @@ __attribute__((noreturn)) void StartUITASK(void const *argument)
         osDelay(1); // 即使没有任何UI需要刷新,也挂起一次,防止卡在UITask中无法切换
     }
 }
+
+#if !WHEELLEG_DEBUG_MODE && defined(GIMBAL_BOARD)
+__attribute__((noreturn)) void StartGIMBALCTRLTASK(void const *argument)
+{
+    LOGINFO("[freeRTOS] GIMBAL Control Task Start (500Hz)");
+    for (;;)
+    {
+        GimbalControlTask();
+        osDelay(2);
+    }
+}
+#endif

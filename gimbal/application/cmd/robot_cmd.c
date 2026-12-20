@@ -33,6 +33,7 @@ static Subscriber_t *chassis_feed_sub; // 底盘反馈信息订阅者
 
 static Chassis_Ctrl_Cmd_s chassis_cmd_send;      // 发送给底盘应用的信息,包括控制信息和UI绘制相关
 static Chassis_Upload_Data_s chassis_fetch_data; // 从底盘应用接收的反馈信息信息,底盘功率枪口热量与底盘运动状态等
+volatile float chassis_yaw_rx;                    // 调试：从底盘上传帧收到的世界系 yaw，rad
 
 #if WHEELLEG_REMOTE_HAS_RC
 static RC_ctrl_t *rc_data;              // 遥控器数据,初始化时返回
@@ -506,6 +507,7 @@ void RobotCMDTask()
 #endif // ONE_BOARD
 #ifdef GIMBAL_BOARD
     chassis_fetch_data = *(Chassis_Upload_Data_s *)CANCommGet(cmd_can_comm);
+    chassis_yaw_rx = chassis_fetch_data.chassis_yaw; // 调试：看底盘 yaw 有没有传上来
 #endif // GIMBAL_BOARD
     SubGetMessage(shoot_feed_sub, &shoot_fetch_data);
     SubGetMessage(gimbal_feed_sub, &gimbal_fetch_data);
