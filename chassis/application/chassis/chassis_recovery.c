@@ -69,8 +69,8 @@ volatile float rec_l_low       = 0.13f;    /* 蹲姿交接/收腿下限 m(台架
 volatile float rec_retract_rate= 0.0005f; /* 态3 联动收腿目标斜率 m/tick = 50cm/s @1kHz(压深入下半圆起步的阶跃) */
 volatile float rec_lift_rate   = 0.0002f; /* 态5 起立腿长目标斜率 m/tick = 20cm/s @1kHz(旧STAND 实测值, "快而稳"调此) */
 /* ---- 态6 触发带 ---- */
-volatile float rec_fold_l_th   = 0.13f;    /* 态6 触发: 平均腿长下限 m(断电折叠态 ≈0.11~0.124) */
-volatile float rec_fold_th     = 0.85f;    /* 态6 触发: 双腿 |θ_body| 上限 rad(11-14 零力实测折叠上电角 0.70/0.75, 留 0.1 裕量; 上界<π/2 保轮心在下半圆带内, 短转=轮沿地滚) */
+volatile float rec_fold_l_th   = 0.145f;   /* 态6 触发: 平均腿长下限 m(2026-12-16 换车架+导轮重扫: 自由折叠底 0.102, 轮着地收腿 0.1316, 手扫最大 0.1361; 旧 0.13 已罩不住收腿位形) */
+volatile float rec_fold_th     = 0.90f;    /* 态6 触发: 双腿 |θ_body| 上限 rad(2026-12-16 换车架重扫 |θ|max=0.825, 旧 0.85 裕量仅 0.074; 上界<π/2 保轮心在下半圆带内, 短转=轮沿地滚) */
 /* ---- 伸腿防弹(沿用 v2): 腿长误差超带期间 PID 分量钳 ±rec_push_max ---- */
 volatile float rec_push_band = 0.02f;     /* 误差门限 m */
 volatile float rec_push_max  = 60.0f;     /* 大误差期间 PID 分量限幅 N(60: 前腿承压+左腿摩擦+翻身段共用, 关节力矩约6-9N·m) */
@@ -230,7 +230,7 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
                 {   /* 折叠低位位形: 轮心已在髋下方左右+腿长最小, 走态6 快转 */
                     prone_rec_state = PRS_QUICK;
                 }
-                else if (L_avg < 0.13f ||
+                else if (L_avg < rec_fold_l_th ||
                          fabsf(l_theta_body) > REC_UPRIGHT_THETA_RAD ||
                          fabsf(r_theta_body) > REC_UPRIGHT_THETA_RAD ||
                          fabsf(pitch_rad) > REC_UPRIGHT_PITCH_RAD ||

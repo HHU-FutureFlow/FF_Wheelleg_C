@@ -32,7 +32,7 @@ typedef struct
 extern volatile Slip_Dbg_s slip_dbg;
 
 /* 可调参数（volatile, 供 ep 在线整定） */
-extern volatile float slip_half_track;   /* 半轮距 m, 默认 0.24 */
+extern volatile float slip_half_track;   /* 半轮距 m, 默认 0.217 */
 extern volatile float slip_wheel_r;      /* 轮半径 m, 默认 0.06 */
 extern volatile float slip_gear;         /* 减速比, 默认 15.8 */
 extern volatile float slip_w_soft;       /* 转向残差进入阈值 rad/s */

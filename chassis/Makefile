@@ -158,6 +158,7 @@ application/gimbal/gimbal.c \
 application/chassis/chassis.c \
 application/chassis/chassis_command.c \
 application/chassis/chassis_friction.c \
+application/chassis/chassis_gas_spring.c \
 application/chassis/chassis_utils.c \
 application/chassis/chassis_step_leg.c \
 application/chassis/chassis_recovery.c \

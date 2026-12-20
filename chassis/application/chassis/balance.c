@@ -70,8 +70,14 @@ void  r_Alpha_beta_calculate(float r_motor_big_leg,float r_motor_small_leg,float
      * 右 β 三代对比：1.64771(第2代) / 1.57548(第3代) / 1.60487(本次)，本次居中。 */
     /* 2026-11-22 落地后伸对称姿态，以左腿为基准反推右腿偏置。
      * α 零点 0.61246 → 0.6563325，β 偏置 1.60487 → 1.5423093。 */
-    r_leg->r_alpha = r_motor_big_leg - 0.6563325f;
-    r_leg->r_beta = -(r_motor_big_leg - r_motor_small_leg) + 1.5423093f;
+    /* 2026-12-16 晚 双腿髋电机机械重装后右腿重标（α/β 全部重标）：
+     *   α 零点 0.6563325 → -2.431716（原始读数，2026-12-17 按标定时后倾估计将物理零位前移 3°，解算减 0.052360 rad，待实测）。
+     *   β 偏置 1.5423093 → -3.112840。
+     *   标定读数（leg_pos 符号系）：腿最长对称位形 F_long=-2.983330 /
+     *   B_long=+1.232738；大腿竖直居中位形前电机读数=-2.431716（修正前）。
+     *   自检 α₂=-0.551614(-31.60°, 名义-31.17°±3° 内)。 */
+    r_leg->r_alpha = r_motor_big_leg + 2.379356f;
+    r_leg->r_beta = -(r_motor_big_leg - r_motor_small_leg) - 3.112840f;
     r_leg->r_alpha = WrapAngleFrom(r_leg->r_alpha, -PI);
     r_leg->r_beta  = protect_full_extension(WrapAngleFrom(r_leg->r_beta, BETA_WRAP_LO));
     r_leg->r_dalpha = r_motor_big_speed;
@@ -244,10 +250,16 @@ void BalanceObserve(ten_balance_observation *ten_observe)
 
 
 
+/* 2026-12-16 晚 双腿髋电机机械重装后左腿重标（凌晨仅标 β 的临时值 3.38713 一并作废）：
+ *   α 零点 3.49184 → -1.998741（原始读数，2026-12-17 按标定时后倾估计将物理零位前移 3°，解算减 0.052360 rad，待实测）。
+ *   β 偏置 6.60945 → 3.38713(凌晨) → 1.931411。
+ *   标定读数（leg_pos 符号系）：腿最长对称位形 F_long=-2.556458 /
+ *   B_long=-3.372435；大腿竖直居中位形前电机读数=-1.998741（修正前）。
+ *   自检 α₂=-0.557717(-31.96°, 名义-31.17°±3° 内)。 */
 void  l_Alpha_beta_calculate(float l_motor_big_leg,float l_motor_small_leg,float l_motor_big_speed,float l_motor_small_speed,l_leg_Resolve *l_leg)
 {
-    l_leg->l_alpha = (l_motor_big_leg - 3.49184f);
-    l_leg->l_beta = -(l_motor_big_leg - l_motor_small_leg) + 6.60945f;
+    l_leg->l_alpha = (l_motor_big_leg + 1.946381f);
+    l_leg->l_beta = -(l_motor_big_leg - l_motor_small_leg) + 1.931411f;
     l_leg->l_alpha = WrapAngleFrom(l_leg->l_alpha, -PI);
     l_leg->l_beta  = protect_full_extension(WrapAngleFrom(l_leg->l_beta, BETA_WRAP_LO));
     l_leg->l_dalpha = l_motor_big_speed;

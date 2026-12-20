@@ -4,7 +4,7 @@
 #include "math.h"
 
 /* VMC 的轴向雅可比 dl/dβ。GRF 当前使用独立的估算式，不能直接替换。 */
-static float LegLengthJacobian(float beta, float thigh, float shin)
+float LegLengthJacobian(float beta, float thigh, float shin)
 {
     double s = sin(0.5f * beta);
     double c = cos(0.5f * beta);

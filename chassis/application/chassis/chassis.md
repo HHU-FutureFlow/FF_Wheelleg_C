@@ -98,17 +98,21 @@ float force = PIDCalculateWithRate(&leg, length, target_length, speed, target_sp
 2026-11-26 停点基于 KazeYamu 的 9033f77 加本地工作区。用户认可当前平地定点表现，位置积分与松杆制动的进一步整定暂缓。
 
 - `LQR_calc()` 在恢复完成且双轮未受阻时更新 LESO。输入为上一拍的轮与关节力矩指令。左髋两路关节指令求和后取反，还原 VMC 镜像前的虚拟摆矩。估计的扰动力矩乘补偿增益后从 LQR 输出扣除。左髋修正通过普通固件构建和 9 组主机符号检查，工程地图同步至 revision 119。
-- 当前本地初值为 `leso_enable=1`、`leso_comp_gain=0.6`、`leso_d_max=6 N·m`。`chassis.c` 的 `leg_theta_offset_rad=-0.07 rad`（约 −4°）是 25 cm 挡的共用摆角基准。实际共用偏置见下节，`ten_targets` 中的左右腿目标是叠加前的基础值。
+- 当前本地初值为 `leso_enable=1`、`leso_comp_gain=0.6`、`leso_d_max=6 N·m`。`chassis.c` 的 `leg_theta_offset_rad=-0.069 rad`（约 −4°）是 25 cm 挡的共用摆角基准。实际共用偏置见下节，`ten_targets` 中的左右腿目标是叠加前的基础值。
 - 修正前两份记录中，1.0 档的直行偏航和腿差大于 0.3 档，松杆位置绝对误差 P95 均约 53 cm。左髋修正后，用户反馈直行偏向消失。`emberprobe-live-20261126-211406.csv` 的 0.6 / 6 N·m 平地近直行样本中，航向误差 P95 约 3.6°，摆角差 P95 约 1.9°，当时代表性停稳静差仍约 38 cm。
 - 最新 `emberprobe-live-20261126-215500.csv` 的末行 `s=-0.519 m`、`s_target=-0.512 m`，位置误差约 −6 mm。截图时段 15 次松杆首峰在 0.44–0.51 s 出现。约 0.44 / 0.75 / 1.44 m/s 的松杆实测速度分别对应 8 / 15 / 29 cm 的首次制动位移。`s` 是轮编码器里程。该 CSV 未采集在线偏置、LESO 参数和轮矩。
 
 恢复整定时，固定腿长、负载、偏置与 LESO 参数，用相同实测松杆速度比较首峰、回位时间、末段静差及俯仰。EP 同步采集 `s/ds`、`s_target/ds_target`、两腿摆角、两个 `Tw_cmd` 与 LQR 分带。
 
+## V15 无云台过渡版（2026-12-17）
+
+左右腿 α 加数分别为 +1.946381、+2.379356 rad，含前移 3° 修正。β 加数分别为 +1.931411、−3.112840 rad。轮距 434 mm，25 cm 档共用偏置 −0.069 rad，折叠判据 0.145 m 和 0.90 rad。六档 LQR 与 LESO 表来自同一版单板源码。下文历史单板数据仅作参考，双板尚未实测。
+
 ## 换腿长时的共用摆角偏置
 
 2026-12-02 实车日志中，双轮接地、无前进和自旋指令且低速到档时，15 / 25 / 35 cm 档的 `s - s_target` 中位数分别约 −20.5 / −2.9 / +8.9 cm。正常平衡现在按左右实测平均腿长在三点间线性插值，范围外取最近端点，无效长度采用 25 cm 基准。同一偏置叠加到两侧世界系摆角参考。
 
-EP 中 `leg_theta_offset_rad` 是 25 cm 基准，默认 −0.07 rad。`leg_theta_offset_short_delta_rad` 和 `leg_theta_offset_long_delta_rad` 是相对基准的端点增量，默认 −0.03 和 +0.01 rad，对应 15 和 35 cm 端点。普通固件编译通过，首轮标定值待实车。固定平地、负载和 `s_target`，松杆切换 25→15→25→35→25 cm，对比各档到稳后的里程误差和地面位移。
+EP 中 `leg_theta_offset_rad` 是 25 cm 基准，默认 −0.069 rad。`leg_theta_offset_short_delta_rad` 和 `leg_theta_offset_long_delta_rad` 是相对基准的端点增量，默认 −0.03 和 +0.01 rad，对应 15 和 35 cm 端点。普通固件编译通过，首轮标定值待实车。固定平地、负载和 `s_target`，松杆切换 25→15→25→35→25 cm，对比各档到稳后的里程误差和地面位移。
 
 ## 遥控松杆后锁定停车点
 
@@ -158,3 +162,11 @@ jump_shrink_airok、jump_land_touched、four_control_datas.l_Tleg/r_Tleg 和 grf
 ## SBUS 使能、旋转与纵向保护（2026-12-11）
 SWA 的停放和使能见上文。正常遥控行驶时，右杆 X 轴两端继续请求左右自旋。悬空保护与跳跃执行期间不接收旋转请求。纵向过速保护仅在无有效遥控运动指令（松杆且非小陀螺/转向）时执行，两侧轮输出均受缩放约束；有指令行驶不削力。状态观测见 chassis_state.c、打滑检测见 chassis_slip.c。
 
+### 气弹簧与摩擦前馈（2026-12-19）
+
+两份源码同步，底盘板执行。普通固件 gas_model_enable、gas_static_enable、gas_hyst_enable 默认均为 1。只在零力状态切换。双板实车待验。
+
+- chassis_gas_spring.c 使用单板同版 gas_spring_table.h，112～380 mm 每毫米一格，可达域内越表取端点。左右滞回力参数分别为 40.14、76.73 N。表范围不代表机械行程。
+- ChassisTask 共用当拍腿速，动作合成后、VMC 前扣除选中分量。零力门控优先。总开关开启时 GRF 按完整弹簧估计加回支撑力，分项开关只影响电机路径。
+- gas_dbg[0/1] 对应左/右，早退时可能保持上拍值。joint_friction_nm 和 wheel_friction_nm 可在线整定，初值不变。
+- 起立、停车沿用双板原流程，共用腿力变化仍会影响动作。原停车直接撤力的回弹风险待核验。

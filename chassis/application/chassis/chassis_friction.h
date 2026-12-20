@@ -17,9 +17,10 @@ typedef struct
 
 /* ===== 可调参数 =====
  * 2026-11-22 台架等效运动摩擦候选，N·m。带载运行待验证。
- * 关节顺序与 chassis_dbg 一致（右大腿、右小腿、左大腿、左小腿），轮为左、右。 */
-extern const float joint_friction_nm[4];
-extern const float wheel_friction_nm[2];
+ * 关节顺序与 chassis_dbg 一致（右大腿、右小腿、左大腿、左小腿），轮为左、右。
+ * volatile: EP 可实时改写（消融/重标定），写 0 即关闭该通道摩擦前馈。 */
+extern volatile float joint_friction_nm[4];
+extern volatile float wheel_friction_nm[2];
 
 /* ===== 对外接口 ===== */
 

@@ -8,7 +8,7 @@
 volatile Slip_Dbg_s slip_dbg;
 
 /* ---- 机械参数 ---- */
-volatile float slip_half_track = 0.24f; /* 半轮距 m */
+volatile float slip_half_track = 0.217f; /* 半轮距 m */
 volatile float slip_wheel_r    = 0.06f; /* 轮半径 m */
 volatile float slip_gear       = 15.8f; /* 电机到轮子的减速比 */
 

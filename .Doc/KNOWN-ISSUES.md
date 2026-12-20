@@ -4,7 +4,7 @@
 
 **过期处理已实现，待实板验证。** 见 [ChassisCommandReceive](../chassis/application/chassis/chassis_command.c)。未收首包或 10 个守护周期未刷新直接零力。
 
-[RobotCMDTask](../gimbal/application/cmd/robot_cmd.c#L524) 已有云台板发送分支。[ChassisInit](../chassis/application/chassis/chassis.c#L396) 注册 CAN1 接收实例，[ChassisTask](../chassis/application/chassis/chassis.c#L895) 有完整新包时读取指令。单板保留本地订阅。
+[RobotCMDTask](../gimbal/application/cmd/robot_cmd.c#L525) 已有云台板发送分支。[ChassisInit](../chassis/application/chassis/chassis.c#L396) 注册 CAN1 接收实例，[ChassisTask](../chassis/application/chassis/chassis.c#L895) 有完整新包时读取指令。单板保留本地订阅。
 
 关闭条件为双板实测发送值与接收值一致，能区分未收到、过期和有效指令，并确认单板路径仍可用。
 
@@ -24,7 +24,7 @@ DM 和 HT 创建线程时在 5 字节数组上反复追加编号，第三个实�
 
 ## C-05
 
-**单板已解决，双板待核对。** 腿部拆装后旧标定失效，用户在 EP 看到左腿解算长度持续约 0.05 m，并确认重新标定后单侧髋关节受控异常已解决。单板左腿 β 偏置现为 3.38713 rad，双板两份 balance.c 仍为 6.60945 rad。双板上车前按实际装配核对，未改参数。
+**源码已同步，实车待核对。** 拆装后旧标定曾导致左腿解算约 0.05 m。两板已采用 12 月 16 日晚重标及 17 日修正，临时值 3.38713 rad 已作废。左右腿 α 加数分别为 +1.946381、+2.379356 rad，含前移 3° 修正。β 加数分别为 +1.931411、−3.112840 rad。上板后先在零力状态对照实际姿态核对双腿。
 
 ## 修改记录
 
@@ -46,3 +46,5 @@ DM 和 HT 创建线程时在 5 字节数组上反复追加编号，第三个实�
 - 2026-12-16 Codex 更新 C-05，单板已重标，双板适用性待核对。
 
 - 2026-12-16 · Codex C-01 已离线测试，C-02、C-03 暂停未配套初始化。
+
+2026-12-17 · Codex 在双板 `c189ea5` 上同步单板 `47204cd` 工作区的 V15 无云台过渡参数。C-05 保留至实车核验。

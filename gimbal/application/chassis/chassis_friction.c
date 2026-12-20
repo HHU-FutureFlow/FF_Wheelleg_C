@@ -4,9 +4,12 @@
 
 /* ===== 可调参数定义 ===== */
 /* 2026-11-22 台架等效运动摩擦候选，N·m。带载运行待验证。
- * 关节顺序与 chassis_dbg 一致（右大腿、右小腿、左大腿、左小腿），轮为左、右。 */
-const float joint_friction_nm[4] = {1.42f, 0.70f, 0.89f, 0.94f};
-const float wheel_friction_nm[2] = {0.04f, 0.10f};
+ * 关节顺序与 chassis_dbg 一致（右大腿、右小腿、左大腿、左小腿），轮为左、右。
+ * 2026-12-19 消融实测：关节前馈清零后机体无法站立——关节 FF 在起立/站立
+ * 链路有实质贡献，恢复台架值为当前默认态。
+ * 仍为 volatile：EP 可实时改写（现场开关/重标定），不用可无视。 */
+volatile float joint_friction_nm[4] = {1.42f, 0.70f, 0.89f, 0.94f};
+volatile float wheel_friction_nm[2] = {0.04f, 0.10f};
 
 /* ===== 对外接口 ===== */
 

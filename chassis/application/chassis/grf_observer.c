@@ -2,6 +2,7 @@
 #include "user_lib.h"
 #include "chassis.h"
 #include "balance.h"
+#include "VMC.h"
 #include <math.h>
 #include <string.h>
 
@@ -112,19 +113,23 @@ void GRF_Init(void)
     GRF_RestartAirDelay();
 }
 
-void GRF_Update(float r_Tf, float r_Tb, float l_Tf, float l_Tb, float dt)
+void GRF_Update(float r_Tf, float r_Tb, float l_Tf, float l_Tb,
+                float gas_r_n, float gas_l_n, float dt)
 {
     /* ---- 腿轴向力: VMC 逆关系 F = ±(Tb−Tf)/(2g(β)) ----
      * 右腿: Tf=-gF+Tp/2, Tb=+gF+Tp/2  → F=(Tb−Tf)/(2g)
      * 左腿: 电机坐标整体取负(l_VMC_Calc) → F=(Tf−Tb)/(2g)
      * 2026-11-02 静态账验证: 反推值与 Fleg_cmd 吻合 <0.2%。 */
-    float g_r = grf_leg_g(r_leg.r_beta, R_LEG_A, R_LEG_B);
-    float g_l = grf_leg_g(l_leg.l_beta, L_LEG_A, L_LEG_B);
+    /* 弹簧反力与电机力相消时必须同用 VMC 的力臂。未接入时保留旧阈值对应的估算。 */
+    float g_r = gas_r_n > 0.0f ? LegLengthJacobian(r_leg.r_beta, R_LEG_A, R_LEG_B)
+                               : grf_leg_g(r_leg.r_beta, R_LEG_A, R_LEG_B);
+    float g_l = gas_l_n > 0.0f ? LegLengthJacobian(l_leg.l_beta, L_LEG_A, L_LEG_B)
+                               : grf_leg_g(l_leg.l_beta, L_LEG_A, L_LEG_B);
     float F_r = 0.0f, F_l = 0.0f;
     const uint8_t usable_r = FloatIsFinite(g_r) && fabsf(g_r) > 0.01f;
     const uint8_t usable_l = FloatIsFinite(g_l) && fabsf(g_l) > 0.01f;
-    if (usable_r) F_r = (r_Tb - r_Tf) / (2.0f * g_r);
-    if (usable_l) F_l = (l_Tf - l_Tb) / (2.0f * g_l);
+    if (usable_r) F_r = (r_Tb - r_Tf) / (2.0f * g_r) + gas_r_n;
+    if (usable_l) F_l = (l_Tf - l_Tb) / (2.0f * g_l) + gas_l_n;
 
     /* ---- 竖直分量: θ 为摆杆相对竖直倾角（BalanceObserve 已扣 pitch） ---- */
     float Fz_r = F_r * cosf(ten_balance_observe.r_theta);

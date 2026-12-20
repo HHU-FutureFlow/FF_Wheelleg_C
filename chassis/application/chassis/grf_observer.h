@@ -15,8 +15,7 @@ enum
  *   N = m_w*(z̈_w + g) + F_leg,z
  *   接地静态:  N ≈ 机体分摊重 + 轮重（实测整车 11.5kg → 单轮约 56N）
  *   悬空自由落体: z̈→-g, F_leg→0 → N→0
- * F_leg 由 8009 反馈力矩经 VMC 逆关系反推（2026-11-02 静态账验证,
- * 与 Fleg_cmd 吻合 0.2% 以内, 左腿电机坐标镜像已处理）;
+ * F_leg 由反馈力矩反推并加回气弹簧力。启用该侧模型时复用正向 VMC 雅可比。
  * z̈_w 由 IMU 比力旋转到竖直方向后减 g。
  * 注意: 用机体竖直加速度近似轮心竖直加速度, 腿长快速变化时有误差;
  * 触地/离地门控场景腿长近似不变或自由落体, 该近似可用。
@@ -63,7 +62,9 @@ void GRF_RestartAirDelay(void);            /* 自起 S4 重启静默并清已确
 void GRF_Init(void);
 /* @param r_Tf/r_Tb 右腿前后关节反馈力矩（电机坐标, N·m）
  * @param l_Tf/l_Tb 左腿前后关节反馈力矩（电机坐标, N·m）
+ * @param gas_r_n/gas_l_n 右、左气弹簧沿虚拟腿的伸腿力 N
  * @param dt        调用周期 s */
-void GRF_Update(float r_Tf, float r_Tb, float l_Tf, float l_Tb, float dt);
+void GRF_Update(float r_Tf, float r_Tb, float l_Tf, float l_Tb,
+                float gas_r_n, float gas_l_n, float dt);
 
 #endif

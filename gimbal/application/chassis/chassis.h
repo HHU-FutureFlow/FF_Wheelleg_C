@@ -48,7 +48,7 @@ extern volatile float l_wheel_direction;
  * LEG_VEL_LPF(Ldot 低通系数)已迁 chassis_utils.h(随 LegVelEst)。 */
 extern volatile float leg_kp_pos;   /* N/m, 原 800 */
 extern volatile float leg_kv_vel;   /* N/(m/s), 原 100 */
-extern volatile float leg_theta_offset_rad;             /* rad，25 cm 共用基准，默认 -0.07 */
+extern volatile float leg_theta_offset_rad;             /* rad，25 cm 共用基准，默认 -0.069 */
 extern volatile float leg_theta_offset_short_delta_rad; /* rad，15 cm 相对基准，默认 -0.03 */
 extern volatile float leg_theta_offset_long_delta_rad;  /* rad，35 cm 相对基准，默认 +0.01 */
 

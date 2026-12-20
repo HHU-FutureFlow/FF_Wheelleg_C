@@ -19,6 +19,7 @@
 #include "grf_observer.h"
 #include "step_collision.h"
 #include "chassis_friction.h"
+#include "chassis_gas_spring.h"
 #include "chassis_utils.h"
 #include "chassis_step_leg.h"
 #include "chassis_recovery.h"
@@ -55,7 +56,7 @@ static Chassis_Ctrl_Cmd_s chassis_cmd_recv;
  * yaw 用增量积分在增量域逐拍扣漂移,跨 ±180° wrap 不丢。
  * 慢跟随(YAW_FOLLOW_TAU)不恢复: 漂移已直接扣除,yaw_target 保持冻结/锚定
  * 语义,比赛锁世界航向直接可用;需要时另加外环。 */
-#define TRACK_HALF_WIDTH  (0.24f)                 /* 半轮距 m,= params.py R_L(轮速合成用) */
+#define TRACK_HALF_WIDTH  (0.217f)                /* V15 半轮距 m,= params.py R_L(轮速合成用) */
 #define WHEEL_RADIUS      (0.06f)                 /* 驱动轮半径 m,= params.py R_W */
 
 /* ===== 腿长刚度 + Roll 补偿（2026-11-01 加强,原为宏 800/100/100/10）=====
@@ -65,7 +66,7 @@ static Chassis_Ctrl_Cmd_s chassis_cmd_recv;
  * 低频晃动→roll_kp 降到 250。 */
 volatile float leg_kp_pos = 1600.0f;    /* N/m, 腿长位置刚度 */
 volatile float leg_kv_vel = 200.0f;     /* N/(m/s), 腿长轴向阻尼 */
-volatile float leg_theta_offset_rad = -0.07f; /* rad，25 cm 基准，负值使两轮目标后摆 */
+volatile float leg_theta_offset_rad = -0.069f; /* 25 cm 基准，V15 原 -0.07 时静差约 +25 cm，2026-12-17 调整待实测 */
 volatile float leg_theta_offset_short_delta_rad = -0.03f; /* rad，15 cm 相对基准，初值待实车 */
 volatile float leg_theta_offset_long_delta_rad = +0.01f;  /* rad，35 cm 相对基准，初值待实车 */
 volatile float roll_kp    = 400.0f;     /* N/rad, roll 补偿刚度 */
@@ -86,8 +87,8 @@ volatile float roll_kd    = 20.0f;      /* N/(rad/s), roll 补偿阻尼 */
  * (满杆 1.5 m/s), 轮力矩被砍 40% 破坏平衡; 原相对判据(超指令倍率)在无指令
  * 时恒不满足, 系死代码, 随之删除。本保护定位 = 松杆定点/站立时的打滑漂移
  * 防护, 有指令时速度由 LQR 速度环自己管。
- * 小陀螺必须排除: vx=0 但轮缘 0.24*6.0=1.44 m/s 必过限; 原地满杆转向轮缘
- * 0.24*2.0=0.48 m/s, 叠加站立晃动(0.1~0.3 m/s 常态)会擦 0.6, 同样排除。
+ * 小陀螺必须排除: vx=0 但轮缘 0.217*6.0=1.302 m/s 必过限; 原地满杆转向轮缘
+ * 0.217*2.0=0.434 m/s, 叠加站立晃动(0.1~0.3 m/s 常态)会擦 0.6, 同样排除。
  * 仅作用 PRS_DONE 平衡行驶, 起立各段与跳跃不参与; 削的是轮力矩不是腿
  * (腿撑车高, 削腿直接塌)。 */
 volatile float    os_vmax    = 0.60f;   /* m/s, 绝对速度上限 */
@@ -1026,10 +1027,17 @@ void ChassisTask()
         ten_balance_observe.dyaw = chassis_IMU_data->Gyro[2] - gyro_z_bias;
     }
 
+    /* 共用本拍常规腿速，跳跃专用的保持估计仍在原处更新。 */
+    float l_dot = LegVelEst(ten_balance_observe.l_leg_length, &l_legvel, 0);
+    float r_dot = LegVelEst(ten_balance_observe.r_leg_length, &r_legvel, 0);
+    const uint8_t gas_enabled = gas_model_enable;
+    const float gas_l = GasSpring_Estimate(GAS_LEFT, ten_balance_observe.l_leg_length, l_dot);
+    const float gas_r = GasSpring_Estimate(GAS_RIGHT, ten_balance_observe.r_leg_length, r_dot);
+
     /* GRF 观测器（T1）: 反馈力矩反推腿力 + IMU 竖直加速度,输出 ep 可读 grf_dbg */
     GRF_Update(r_front_8009_motor->measure.torque, r_behind_8009_motor->measure.torque,
                l_front_8009_motor->measure.torque, l_behind_8009_motor->measure.torque,
-               0.001f);
+               gas_enabled ? gas_r : 0.0f, gas_enabled ? gas_l : 0.0f, 0.001f);
 
     const uint8_t protected_air_at_start = ChassisProtectedAirMask(StepLegMotion_ActiveMask());
 
@@ -1347,8 +1355,6 @@ void ChassisTask()
     ChassisApplyRecoveryOverride(l_theta_body, r_theta_body);
 
     /* 虚拟腿长力 = 重力前馈 + 腿长 PID；VMC 内部再按修正后的 J^T 映射。 */
-    float l_dot = LegVelEst(ten_balance_observe.l_leg_length, &l_legvel, 0);
-    float r_dot = LegVelEst(ten_balance_observe.r_leg_length, &r_legvel, 0);
     const uint8_t use_held_velocity = WHEELLEG_BALANCE_LEG_VEL_HOLD && optional_balance;
 #if WHEELLEG_JUMP_ENABLE || WHEELLEG_BALANCE_LEG_VEL_HOLD
     const float l_held_dot = LegVelEst(ten_balance_observe.l_leg_length, &l_held_legvel, 1);
@@ -1466,6 +1472,11 @@ void ChassisTask()
      * 仍输出 ~0.9N·m, 外部审查抓出的零力语义泄漏)。 */
     uint8_t out_gate = (prone_rec_state == PRS_DETECT ||
                         (prone_rec_state == PRS_FLIP && !prot_armed));
+    /* 动作覆盖完成后只扣一次弹簧力。脱力状态不允许产生前馈。 */
+    four_control_datas.l_Tleg = GasSpring_Command(GAS_LEFT,
+        out_gate ? 0.0f : four_control_datas.l_Tleg, gas_enabled && !out_gate);
+    four_control_datas.r_Tleg = GasSpring_Command(GAS_RIGHT,
+        out_gate ? 0.0f : four_control_datas.r_Tleg, gas_enabled && !out_gate);
     if (out_gate)
     {
         four_control_datas.l_Tp = 0.0f;
