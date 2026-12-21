@@ -1,14 +1,15 @@
 // 来源 application.1/gimbal/gimbal.c，保留所有实验开关关闭时的 Pitch 路径。
 // 标定说明沿用原文件。init_flag 仅表示收到过首帧，不能判定反馈是否超时。
+#include "robot_def.h"
 #include "gimbal_pitch.h"
 #include "dmmotor.h"
 #include "robot_cmd.h"
 #include "pitch_feedforward.h"
 #include "pitch_filter.h"
 #include "dm4310_config.h"
-#include "robot_def.h"
 #if GIMBAL_BENCH
 #include "pitch_test.h"
+#include "pitch_compensation.h"
 #endif
 #include <math.h>
 
@@ -24,8 +25,16 @@ volatile float pitch_angle_kd = 0.0f;          // 角度环 Kd
 volatile float pitch_speed_kp = 1.2f;          // 速度环 Kp（0.85→1.2，净阻尼就是 Kp，提到 1.2 压 8/16 Hz 纹波）
 volatile float pitch_speed_ki = 0.0f;          // 速度环 Ki（1.0→0：稳态由 FF 负责，Ki 只剩 WAIT 期积分+0.054 抬高起步超调）
 volatile float pitch_speed_kd = 0.0f;          // 速度环 Kd
+#if GIMBAL_BENCH
+volatile float pitch_angle_max_speed = 20.94f;
+#else
 volatile float pitch_angle_max_speed = 2.0f;   // 外环输出限幅，rad/s
+#endif
+#if GIMBAL_BENCH
+volatile float pitch_torque_max = 7.0f;
+#else
 volatile float pitch_torque_max = 2.0f; // N·m
+#endif
 
 /* 限位预警/刹车：停止距离 s_stop = v²/(2a) + |v|·T_delay，a=(T_brake−重力−摩擦)/J。
  * 预警线 x_warn = x_limit ∓ (v_max²/(2a) + v_max·T_delay + margin)。 */
@@ -102,7 +111,13 @@ static void PitchReset(uint8_t online, float angle)
         pitch_target_angle = 0.0f; // 未收到反馈前不能把无效角度当目标
     PIDReset(&pitch_angle_pid);
     PIDReset(&pitch_speed_pid);
+#if GIMBAL_BENCH
+    pitch_angle_pid.Last_Measure = pitch_target_angle;
+    PitchCompReset();
+    pitch_pid_torque = 0;
+#else
     PitchFeedforwardReset();
+#endif
     pitch_debug_ff = 0.0f;
     pitch_limit_warn = 0;
     pitch_limit_brake = 0;
@@ -128,18 +143,36 @@ static void PitchUpdatePID(float max_speed, float max_torque)
     pitch_speed_pid.IntegralLimit = max_torque;
 }
 
+#if GIMBAL_BENCH
+// 制动模型独立于实验补偿，避免清零前馈后除零或永久撤力。
+volatile float pitch_brake_inertia = 0.0118f;
+volatile float pitch_brake_load = 0.47f;
+#define BRAKE_J pitch_brake_inertia
+#define BRAKE_LOAD pitch_brake_load
+#else
+#define BRAKE_J pitch_ff_inertia
+#define BRAKE_LOAD (pitch_ff_gravity_max + pitch_ff_friction)
+#endif
+
 static float PitchBrake(float torque, float angle, float velocity, float max_speed, uint8_t brake)
 {
     const float a_brake =
-        (pitch_brake_torque - pitch_ff_gravity_max - pitch_ff_friction) / pitch_ff_inertia;
+        (pitch_brake_torque - BRAKE_LOAD) / BRAKE_J;
     if (a_brake > 1.0f)
     {
         pitch_limit_a_brake = a_brake;
+#if GIMBAL_BENCH
+        max_speed = fabsf(velocity);
+#endif
         const float stop_full =
             (max_speed * max_speed) / (2.0f * a_brake) + max_speed * pitch_limit_delay_s;
         pitch_warn_angle_max = pitch_limit_max - (stop_full + pitch_limit_margin);
         pitch_warn_angle_min = pitch_limit_min + (stop_full + pitch_limit_margin);
+#if GIMBAL_BENCH
+        pitch_limit_warn = angle >= pitch_warn_angle_max || angle <= pitch_warn_angle_min;
+#else
         pitch_limit_warn = 0; // 预警线已停用（只在速度测试里判，现在走串级）
+#endif
 
         const float v = fabsf(velocity);
         pitch_stop_dist = (v * v) / (2.0f * a_brake) + v * pitch_limit_delay_s;
@@ -180,10 +213,20 @@ void GimbalPitchControl(void)
     static uint8_t active;
     uint8_t permitted = dm4310_calibrated && online && RobotCMDPitchPermitted() &&
                         isfinite(angle) && isfinite(velocity) && (pitch_sign == 1 || pitch_sign == -1) &&
-                        pitch_limit_min < pitch_limit_max && pitch_ff_inertia > 0 &&
+                        pitch_limit_min < pitch_limit_max && BRAKE_J > 0 &&
+#if GIMBAL_BENCH
+                        isfinite(BRAKE_J) && isfinite(pitch_brake_torque) &&
+                        isfinite(BRAKE_LOAD) && BRAKE_LOAD >= 0 && pitch_brake_torque <= 7 &&
+                        pitch_brake_torque - BRAKE_LOAD > BRAKE_J && pitch_torque_max >= pitch_brake_torque &&
+                        isfinite(pitch_limit_delay_s) && pitch_limit_delay_s >= 0 &&
+                        isfinite(pitch_limit_min) && isfinite(pitch_limit_max) &&
+#endif
                         isfinite(pitch_angle_max_speed) && pitch_angle_max_speed > 0 &&
                         isfinite(pitch_torque_max) && pitch_torque_max > 0;
 #if GIMBAL_BENCH
+    pitch_actual_torque = pitch_sign * pitch_motor->measure.torque;
+    pitch_actual_angle = angle;
+    pitch_actual_speed = velocity;
     AxisTestInput test = PitchTestUpdate(permitted, angle, velocity);
     permitted = permitted && test.mode != TEST_IDLE;
 #endif
@@ -194,9 +237,28 @@ void GimbalPitchControl(void)
         return;
     }
 
+#if GIMBAL_BENCH
+    const float max_speed = fminf(20.94f, pitch_angle_max_speed);
+    const float max_torque = fminf(7, pitch_torque_max);
+#else
     const float max_speed = fabsf(pitch_angle_max_speed);
     const float max_torque = fabsf(pitch_torque_max);
+#endif
     PitchUpdatePID(max_speed, max_torque);
+#if GIMBAL_BENCH
+    pitch_angle_pid.IntegralLimit = fminf(max_speed, fmaxf(0, pitch_angle_i_max));
+    pitch_angle_pid.Derivative_LPF_RC = fmaxf(0, pitch_angle_d_tau);
+    if (pitch_angle_pid.Derivative_LPF_RC > 0)
+        pitch_angle_pid.Improve |= PID_DerivativeFilter;
+    else
+        pitch_angle_pid.Improve &= ~PID_DerivativeFilter;
+    pitch_speed_pid.IntegralLimit = fminf(max_torque, fmaxf(0, pitch_speed_i_max));
+    pitch_speed_pid.Derivative_LPF_RC = fmaxf(0, pitch_speed_d_tau);
+    if (pitch_speed_pid.Derivative_LPF_RC > 0)
+        pitch_speed_pid.Improve |= PID_DerivativeFilter;
+    else
+        pitch_speed_pid.Improve &= ~PID_DerivativeFilter;
+#endif
     float speed_ref = 0, torque = 0, ff_torque = 0;
     uint8_t brake = 0;
 #if GIMBAL_BENCH
@@ -219,7 +281,7 @@ void GimbalPitchControl(void)
 #endif
         {
 #if GIMBAL_BENCH
-            if (test.mode == TEST_STEP || test.mode == TEST_SINE)
+            if (test.mode == TEST_ANGLE)
                 pitch_target_angle = test.value;
             else
 #endif
@@ -229,7 +291,12 @@ void GimbalPitchControl(void)
         }
         const float filtered = PitchFilter(velocity);
         torque = PIDCalculate(&pitch_speed_pid, filtered, speed_ref);
+#if GIMBAL_BENCH
+        pitch_pid_torque = torque;
+        ff_torque = PitchComp(angle, velocity, speed_ref);
+#else
         ff_torque = PitchFeedforward(angle, velocity, speed_ref);
+#endif
         torque += ff_torque;
     }
 

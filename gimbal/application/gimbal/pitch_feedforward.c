@@ -1,3 +1,5 @@
+#include "robot_def.h"
+#if !GIMBAL_BENCH
 #include "pitch_feedforward.h"
 #include "gimbal_pitch.h"
 #include "bsp_dwt.h"
@@ -100,3 +102,5 @@ float PitchFeedforward(float angle, float velocity, float speed_ref)
     }
     return ff_torque;
 }
+
+#endif

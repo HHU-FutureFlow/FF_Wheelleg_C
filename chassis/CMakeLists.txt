@@ -73,7 +73,7 @@ include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/application)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/Inc)
 
 # add source, only surfix .c
-file(GLOB_RECURSE SOURCES
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
     "Drivers/*.c"
     "Src/*.c"
     "Middlewares/*.c"
@@ -119,6 +119,8 @@ if(WHEELLEG_DEBUG_MODE)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
             application/debug_mode/yaw_test.c
+            application/debug_mode/gimbal_wave.c
+            application/debug_mode/yaw_compensation.c
             application/debug_mode/yaw_ident.c)
     elseif(BENCH_TARGET STREQUAL "Chassis")
         add_compile_definitions(WHEELLEG_BENCH_TARGET=1)

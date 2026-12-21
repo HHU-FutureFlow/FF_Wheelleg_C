@@ -1,60 +1,71 @@
 #include "yaw_test.h"
-#include "yaw_ident.h"
+#include "gimbal_wave.h"
 #include "bsp_dwt.h"
-#include <math.h>
 
-volatile uint8_t yaw_pid_enable = 1; // 默认开：遥控器(SW0/失联)是唯一许可开关，此位仅在实验开关冲突时自清
-volatile uint8_t yaw_step_test;
-volatile uint8_t yaw_speed_test;
-volatile uint8_t yaw_sine_test;
-volatile uint8_t yaw_ramp_test;
-volatile uint8_t yaw_inertia_test;
-volatile uint8_t yaw_test_conflict;
-volatile float yaw_speed_test_gear;
-volatile float yaw_step_amp;
-volatile float yaw_sine_amp;
-volatile float yaw_sine_hz = 0.5f;
+volatile uint8_t yaw_wave_enable = 0;
+volatile uint8_t yaw_wave_type = 0;
+volatile uint8_t yaw_wave_loop = 0;
+volatile float yaw_wave_angle_amp = 0.15f;
+volatile float yaw_wave_speed_amp = 0.8f;
+volatile float yaw_wave_period = 3.0f;
+volatile float yaw_wave_duty = 0.5f;
+volatile float yaw_wave_phase = 0.f;
+volatile float yaw_wave_offset = 0.f;
+volatile uint8_t yaw_wave_running = 0;
+volatile float yaw_wave_value = 0.f;
+volatile uint8_t yaw_test_conflict = 0;
+volatile float yaw_actual_torque = 0.f;
+volatile float yaw_actual_speed = 0.f;
+volatile float yaw_pid_torque = 0.f;
+volatile float yaw_angle_i_max = 20.94f;
+volatile float yaw_speed_i_max = 7.f;
+volatile float yaw_angle_d_tau = 0.f;
+volatile float yaw_speed_d_tau = 0.f;
+volatile uint8_t yaw_ramp_test = 0;
+volatile uint8_t yaw_inertia_test = 0;
+volatile float yaw_angle_err = 0.f;
+volatile float yaw_speed_err = 0.f;
 
 AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed)
 {
     static GimbalTestMode_e last;
-    static float center;
-    static uint32_t start;
+    static WaveState state;
+    static uint8_t last_type;
     const uint32_t now = (uint32_t)DWT_GetTimeline_ms();
-    yaw_test_conflict = !!yaw_step_test + !!yaw_speed_test + !!yaw_sine_test +
-                        !!yaw_ramp_test + !!yaw_inertia_test > 1;
-    if (yaw_test_conflict) yaw_pid_enable = 0;
-    GimbalTestMode_e mode = !yaw_pid_enable ? TEST_IDLE :
-        yaw_step_test ? TEST_STEP : yaw_sine_test ? TEST_SINE :
-        yaw_speed_test ? TEST_SPEED : yaw_ramp_test ? TEST_RAMP :
-        yaw_inertia_test ? TEST_INERTIA : TEST_REMOTE;
-    if (mode != last)
+    const uint8_t wave = yaw_wave_enable, ramp = yaw_ramp_test, inertia = yaw_inertia_test;
+    WaveConfig c = {yaw_wave_type, yaw_wave_loop, 0, yaw_wave_period,
+                    yaw_wave_offset, yaw_wave_duty, yaw_wave_phase};
+    c.amp = c.loop == WAVE_SPEED ? yaw_wave_speed_amp : yaw_wave_angle_amp;
+    yaw_test_conflict = wave + ramp + inertia > 1;
+    GimbalTestMode_e mode = !permitted || yaw_test_conflict ? TEST_IDLE :
+        ramp ? TEST_RAMP : inertia ? TEST_INERTIA : !wave ? TEST_REMOTE :
+        c.loop == WAVE_SPEED ? TEST_SPEED : TEST_ANGLE;
+    if (mode != last || (wave && last_type != c.type))
     {
         last = mode;
-        start = now;
-        center = angle;
+        last_type = c.type;
+        state = (WaveState){angle, 0, now};
         YawIdentReset();
+        yaw_wave_running = 0;
+        yaw_wave_value = 0;
         return (AxisTestInput){0};
     }
-    const uint32_t ms = now - start;
-    float ref = 0;
-    switch (mode)
+    if (mode == TEST_IDLE || mode == TEST_REMOTE)
+        return (AxisTestInput){mode, 0, 0};
+    if (mode == TEST_RAMP || mode == TEST_INERTIA)
     {
-    case TEST_STEP:
-        ref = center + ((ms / 3000u) % 2 ? -yaw_step_amp : yaw_step_amp);
-        break;
-    case TEST_SINE:
-        ref = center + yaw_sine_amp * sinf(0.0062831853f * yaw_sine_hz * ms);
-        break;
-    case TEST_SPEED:
-        ref = yaw_speed_test_gear;
-        break;
-    case TEST_RAMP:
-    case TEST_INERTIA:
-        ref = YawIdentify(mode == TEST_RAMP, ms, angle - center, speed);
-        break;
-    default:
-        break;
+        float torque = YawIdentify(mode == TEST_RAMP, now - state.last_ms, angle - state.center, speed);
+        return (AxisTestInput){mode, torque, 0};
     }
-    return (AxisTestInput){mode, ref, 0};
+    float value;
+    if (!WaveNext(&state, c, now, &value))
+    {
+        last = TEST_IDLE;
+        yaw_wave_running = 0;
+        yaw_wave_value = 0;
+        return (AxisTestInput){0};
+    }
+    yaw_wave_value = value;
+    yaw_wave_running = 1;
+    return (AxisTestInput){mode, value, 0};
 }

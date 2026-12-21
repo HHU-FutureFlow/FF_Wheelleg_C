@@ -119,6 +119,8 @@ if(WHEELLEG_DEBUG_MODE)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
             application/debug_mode/pitch_test.c
+            application/debug_mode/gimbal_wave.c
+            application/debug_mode/pitch_compensation.c
             application/debug_mode/pitch_ident.c)
     else()
         message(FATAL_ERROR "Unsupported bench target for this board")

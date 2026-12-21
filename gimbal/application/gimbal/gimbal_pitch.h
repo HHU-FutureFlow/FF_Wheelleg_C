@@ -9,6 +9,12 @@ void GimbalPitchInit(void);
 // 停机时目标跟随反馈。遥控停机或反馈超时撤力，调用方负责目标范围。
 void GimbalPitchControl(void);
 
+// 台架覆盖速度与力矩限制，补偿初值见 debug_mode/pitch_compensation.h。
+// 以下前馈默认值仅对应正式固件。制动模型在台架独立设置。
+#if GIMBAL_BENCH
+extern volatile float pitch_brake_inertia; // 0.0118 kg·m²
+extern volatile float pitch_brake_load;    // 0.47 N·m
+#endif
 // 默认值及标定注释来自 application.1，未在本机复测。陷波频率和 Q 仅初始化时生效。
 extern volatile float pitch_target_angle; // 默认 0.0f pitch 目标角度，rad（水平为 0，上仰为正）
 extern volatile float pitch_zero_angle; // 默认 -2.7281227f 现场水平时读到的原始角度，作为水平 0° 基准，rad

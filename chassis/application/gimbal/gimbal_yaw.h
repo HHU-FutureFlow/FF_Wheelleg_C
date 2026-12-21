@@ -1,11 +1,10 @@
 #pragma once
 #include <stdint.h>
 #include "dmmotor.h"
+#include "yaw_position.h"
 extern volatile DM_Motor_Measure_s yaw_motor_feedback;
 extern volatile float yaw_zero_angle;
 extern volatile int8_t yaw_sign;
-extern volatile float yaw_limit_min;
-extern volatile float yaw_limit_max;
 extern volatile float yaw_angle_kp;
 extern volatile float yaw_angle_ki;
 extern volatile float yaw_angle_kd;
