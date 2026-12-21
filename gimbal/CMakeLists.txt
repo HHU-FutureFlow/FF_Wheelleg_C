@@ -112,13 +112,19 @@ endif ()
 # Keep the CMake target name extension-free so IDE analyzers do not append ".elf" twice.
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
+set(BENCH_TARGET "Gimbal" CACHE STRING "Gimbal or Chassis")
 if(WHEELLEG_DEBUG_MODE)
-    add_library(wheelleg_debug_mode STATIC
-        application/debug_mode/debug_mode.c
-        application/debug_mode/friction_test.c
-        application/debug_mode/step_arc_demo.c
-    )
-    target_link_libraries(basic_framework wheelleg_debug_mode)
+    if(BENCH_TARGET STREQUAL "Gimbal")
+        add_compile_definitions(WHEELLEG_BENCH_TARGET=2)
+        target_sources(basic_framework PRIVATE
+            application/debug_mode/debug_mode.c
+            application/debug_mode/pitch_test.c
+            application/debug_mode/gimbal_wave.c
+            application/debug_mode/pitch_compensation.c
+            application/debug_mode/pitch_ident.c)
+    else()
+        message(FATAL_ERROR "Unsupported bench target for this board")
+    endif()
 endif()
 target_link_libraries(basic_framework ${DSP_NAME} m) # link DSP lib and math lib
 

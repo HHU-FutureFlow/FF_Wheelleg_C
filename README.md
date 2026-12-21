@@ -1,6 +1,8 @@
 # FF_Wheelleg_C · RoboMaster 轮腿机器人双板固件
 
-HHU FutureFlow 战队基于两块 RoboMaster C 板（STM32F407）开发的串联轮腿机器人固件。云台板解析遥控输入，底盘板用本地 IMU 和电机反馈完成十维平衡控制。当前版本集中在底盘控制与板间通信，云台电机控制尚未启用。
+HHU FutureFlow 战队基于两块 RoboMaster C 板（STM32F407）开发的串联轮腿机器人固件。云台板解析遥控输入，底盘板用本地 IMU 和电机反馈完成十维平衡控制。[Pitch](gimbal/application/gimbal/gimbal_pitch.c) 在云台板 CAN2 ID 7，[Yaw](chassis/application/gimbal/gimbal_yaw.c) 在底盘板 CAN1 ID 6。右杆前推低头、后拉仰头、左右转云台，左杆纵向行驶、横向转向。SW0 增加双轴许可，SW3 仍只控制底盘行驶。板间 0x312 改为 38 字节，两板须配套更新。
+
+**当前两轴未标定，控制力矩锁定。** 台架联调请使用两块板各自的 build/bench-gimbal，普通底盘固件仍注册腿轮。[交接与五种构建](.Doc/HANDOVER-2026-12-20.md)
 
 [快速构建](#快速构建) · [底盘控制](#底盘控制) · [工程状态](.Doc/STATUS.md) · [已知问题](.Doc/KNOWN-ISSUES.md)
 
@@ -62,13 +64,11 @@ Set-Location FF_Wheelleg_C
 | 已使能，SBUS 离线但 CAN1 仍正常 | 行驶输入失效，机体可能继续平衡。关闭遥控器不能保证撤力 |
 
 > **实车验证边界**
-> 当前参数对应 V15 无云台配置。上电前请阅读 [C-04 电机线程数组越界风险](.Doc/KNOWN-ISSUES.md#c-04) 和 [C-05 关节标定](.Doc/KNOWN-ISSUES.md#c-05)。在零力状态核对左右腿解算与实际姿态。现有停车流程撤力时可能出现气弹簧回弹。
+> 底盘模型参数仍对应 V15 无云台配置。上电前请阅读 [C-04 电机线程数组越界风险](.Doc/KNOWN-ISSUES.md#c-04) 和 [C-05 关节标定](.Doc/KNOWN-ISSUES.md#c-05)。在零力状态核对左右腿解算与实际姿态。现有停车流程撤力时可能出现气弹簧回弹。
 
 ## 验证与开发资料
 
-两板普通构建已通过。已在实板上验证云台板接收 SBUS 和 CAN1 单向通信。当前版本的双板整车闭环、断联恢复和气弹簧补偿效果仍待实车验证。
-
-[主机回归脚本](tests/test_command.py) 覆盖 1013 组指令比对，以及 CRC、超时与重连。运行 `python tests/test_command.py` 需要 Python 3、主机 GCC 和同级目录 `../ten-dimensional-legg/` 中匹配的单板源码。仅克隆本仓库可以构建两板固件，无法独立运行这项比对。
+2026-12-20 · Codex 基于 2351d4b 的未提交工作区。两板正式、两板云台台架和底盘单独台架均已构建。38 字节协议主机 1018 组及 CRC、超时、重连通过。两轴标定锁未解除，未烧录、未实测。 旧版 SBUS 和 CAN1 的实板记录不能代替本版验证。主机检查清单见[交接文档](.Doc/HANDOVER-2026-12-20.md)。
 
 双板进度以根目录的[状态记录](.Doc/STATUS.md)、[迁移清单](双板迁移待办.md)和[改动记录](.Doc/CHANGELOG.md)为准。两板子目录中的历史交接文档保留了单板开发背景。
 

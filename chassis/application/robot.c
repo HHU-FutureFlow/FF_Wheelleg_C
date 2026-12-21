@@ -41,6 +41,9 @@ void RobotInit()
 
 #if defined(ONE_BOARD) || defined(CHASSIS_BOARD)
     ChassisInit();
+#ifdef CHASSIS_BOARD
+    GimbalYawInit();
+#endif
 #ifdef ONE_BOARD
     GimbalInit();
 #endif

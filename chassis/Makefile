@@ -154,6 +154,9 @@ modules/can_comm/can_comm.c \
 modules/message_center/message_center.c \
 modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
+application/gimbal/gimbal_yaw.c \
+application/gimbal/yaw_position.c \
+application/gimbal/dm4310_config.c \
 application/gimbal/gimbal.c \
 application/chassis/chassis.c \
 application/chassis/chassis_command.c \

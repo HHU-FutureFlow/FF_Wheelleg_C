@@ -4,7 +4,7 @@
 
 **过期处理已实现，待实板验证。** 见 [ChassisCommandReceive](../chassis/application/chassis/chassis_command.c)。未收首包或 10 个守护周期未刷新直接零力。
 
-[RobotCMDTask](../gimbal/application/cmd/robot_cmd.c#L525) 已有云台板发送分支。[ChassisInit](../chassis/application/chassis/chassis.c#L396) 注册 CAN1 接收实例，[ChassisTask](../chassis/application/chassis/chassis.c#L895) 有完整新包时读取指令。单板保留本地订阅。
+[RobotCMDTask](../gimbal/application/cmd/robot_cmd.c#L515) 已有云台板发送分支。[ChassisInit](../chassis/application/chassis/chassis.c#L396) 注册 CAN1 接收实例，[ChassisTask](../chassis/application/chassis/chassis.c#L895) 有完整新包时读取指令。单板保留本地订阅。
 
 关闭条件为双板实测发送值与接收值一致，能区分未收到、过期和有效指令，并确认单板路径仍可用。
 
@@ -12,19 +12,29 @@
 
 ## C-02
 
-双板当前不创建 UI 线程。以下为历史风险，重新启用前需复核。普通模式下 [StartUITASK](../chassis/application/robot_task.h#L186) 调用 [MyUIInit](../chassis/modules/referee/referee_task.c#L62)，先解引用 referee_recv_info 再检查 init_flag。两份 ELF 均含 MyUIInit，未见负责给指针赋值的 UITaskInit 调用。需核对未启用裁判系统时的任务创建和指针检查。尚未实测，不能断言一定发生故障。
+双板当前不创建 UI 线程。以下为历史风险，重新启用前需复核。普通模式下 [StartUITASK](../chassis/application/robot_task.h#L208) 调用 [MyUIInit](../chassis/modules/referee/referee_task.c#L62)，先解引用 referee_recv_info 再检查 init_flag。两份 ELF 均含 MyUIInit，未见负责给指针赋值的 UITaskInit 调用。需核对未启用裁判系统时的任务创建和指针检查。尚未实测，不能断言一定发生故障。
 
 ## C-03
 
-[RobotInit](../chassis/application/robot.c#L42) 双板均未调用 GimbalInit，Pitch 归云台、Yaw 归底盘，均待启用。其通信实例服务于其他消息，不能替代 C-01 的底盘指令接收。底盘仍初始化电机并产生 CAN 流量。两板均依赖板载 BMI088，底盘在调度前进入 [INS_Init](../chassis/modules/imu/ins_task.c#L89)，初始化失败会重试。待核实台架所需外设和任务归属。
+普通版与云台台架均已调用 GimbalPitchInit / GimbalYawInit。台架下板不初始化轮腿。待验证两块板的上电顺序、实时调度和 CAN1 带宽，尤其普通下板的五个 DM 电机与板间分包。
 
 ## C-04
 
-DM 和 HT 创建线程时在 5 字节数组上反复追加编号，第三个实例开始越界。2026-12-15 已回退修复，风险重新存在。当前底盘注册四个 DM，未发现 HT 注册。单板工程另待处理。
+两板 DM 已改为独立线程名和带边界检查的 5 实例表。主机测试通过，仍待实机验证。HT 原有线程名风险未改，当前未注册。旧单板仓库不在本次范围。
 
 ## C-05
 
 **源码已同步，实车待核对。** 拆装后旧标定曾导致左腿解算约 0.05 m。两板已采用 12 月 16 日晚重标及 17 日修正，临时值 3.38713 rad 已作废。左右腿 α 加数分别为 +1.946381、+2.379356 rad，含前移 3° 修正。β 加数分别为 +1.931411、−3.112840 rad。上板后先在零力状态对照实际姿态核对双腿。
+
+## C-06
+
+两轴标定许可均为 1。基于 `6a2a8b1` 的台架版本按普通 24 V DM4310 预设 12.5/30/10，电机内部量程未读回。待验证 Pitch 量程变更后的方向、响应和独立制动模型，Yaw 多圈反馈，SW0 及断联恢复，EP 实际采样率。速度波形会积累位移，Pitch 从水平按默认 0.8 rad/s、3 s 运行可能触发限位，见[起测例子](云台调试手册.md)。切回正式固件前另核对原 Pitch 前馈系数、Yaw 力矩上限。
+
+Yaw 在两版均使用连续角，需验证电机和主控共同冷启动、断电转动、整圈回绕与单独复位。电机未掉电且跨过 25 rad 量程后，主控重启或丢帧重同步可能丢失通信回绕信息，需对正核查。
+
+## C-07
+
+用户实车反馈，14.8 kg 版新 K 平衡表现良好，位移 s 跟随正常，自动起立时由前冲变为后退。原因未查，按用户安排留待重做起立和停车逻辑时处理。
 
 ## 修改记录
 
@@ -48,3 +58,11 @@ DM 和 HT 创建线程时在 5 字节数组上反复追加编号，第三个实�
 - 2026-12-16 · Codex C-01 已离线测试，C-02、C-03 暂停未配套初始化。
 
 2026-12-17 · Codex 在双板 `c189ea5` 上同步单板 `47204cd` 工作区的 V15 无云台过渡参数。C-05 保留至实车核验。
+
+- 2026-12-20 · Codex 基于 2351d4b 的未提交工作区。两板正式、两板云台台架和底盘单独台架均已构建。38 字节协议主机 1018 组及 CRC、超时、重连通过。两轴标定锁未解除，未烧录、未实测。 左手底盘、右手云台，DM 量程分实例，实验与正式固件隔离。
+
+- 2026-12-21 · Codex 记录起立后退问题 C-07，留待重做起立和停车逻辑时处理。
+
+- 2026-12-21 · Codex 更新 C-06，原标定锁状态已过时，新版台架未上板。
+
+- 2026-12-21 · Codex 更新 C-06 的 Yaw 重启验证边界。

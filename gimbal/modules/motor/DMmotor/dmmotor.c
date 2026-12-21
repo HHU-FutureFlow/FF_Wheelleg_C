@@ -1,4 +1,5 @@
 #include "dmmotor.h"
+#include <math.h>
 #include "memory.h"
 #include "general_def.h"
 #include "user_lib.h"
@@ -30,10 +31,10 @@ static void DMMotorDecode(CANInstance *motor_can)
     DaemonReload(motor->motor_daemon);
 
     tmp = (uint16_t)((rxbuff[1] << 8) | rxbuff[2]);
-    measure->position = MotorUintToFloat(tmp, DM_P_MIN, DM_P_MAX, 16);
+    measure->position = MotorUintToFloat(tmp, (-motor->range.p_max), motor->range.p_max, 16);
 
     /* 多圈展开：反馈到 +12.5 后继续转会跳到 -12.5（已实测），两帧之间不可能真的转过半个量程，
-     * 所以差值超过 DM_P_MAX 一定是跳变，据此计圈。第一帧只记录不计圈。 */
+     * 所以差值超过 motor->range.p_max 一定是跳变，据此计圈。第一帧只记录不计圈。 */
     if (!measure->init_flag)
     {
         measure->last_position = measure->position;
@@ -43,18 +44,18 @@ static void DMMotorDecode(CANInstance *motor_can)
             motor->pid_ref = measure->position;
         measure->init_flag = 1;
     }
-    if (measure->position - measure->last_position > DM_P_MAX)
+    if (measure->position - measure->last_position > motor->range.p_max)
         measure->total_round--;
-    else if (measure->position - measure->last_position < -DM_P_MAX)
+    else if (measure->position - measure->last_position < -motor->range.p_max)
         measure->total_round++;
-    measure->total_position = measure->position + measure->total_round * (DM_P_MAX - DM_P_MIN);
+    measure->total_position = measure->position + measure->total_round * (motor->range.p_max - (-motor->range.p_max));
     measure->last_position = measure->position;
 
     tmp = (uint16_t)((rxbuff[3] << 4) | rxbuff[4] >> 4);
-    measure->velocity = MotorUintToFloat(tmp, DM_V_MIN, DM_V_MAX, 12);
+    measure->velocity = MotorUintToFloat(tmp, (-motor->range.v_max), motor->range.v_max, 12);
 
     tmp = (uint16_t)(((rxbuff[4] & 0x0f) << 8) | rxbuff[5]);
-    measure->torque = MotorUintToFloat(tmp, DM_T_MIN, DM_T_MAX, 12);
+    measure->torque = MotorUintToFloat(tmp, (-motor->range.t_max), motor->range.t_max, 12);
 
     measure->T_Mos = (float)rxbuff[6];
     measure->T_Rotor = (float)rxbuff[7];
@@ -71,9 +72,23 @@ void DMMotorCaliEncoder(DMMotorInstance *motor)
 }
 DMMotorInstance *DMMotorInit(Motor_Init_Config_s *config)
 {
+    const DMMotorRange_s joint = {DM_P_MAX, DM_V_MAX, DM_T_MAX};
+    return DMMotorInitWithRange(config, &joint);
+}
+
+DMMotorInstance *DMMotorInitWithRange(Motor_Init_Config_s *config, const DMMotorRange_s *range)
+{
+    if (!config || !range || idx >= DM_MOTOR_CNT ||
+        !(range->p_max > 0 && range->v_max > 0 && range->t_max > 0) ||
+        !isfinite(range->p_max + range->v_max + range->t_max))
+    {
+        Error_Handler();
+        return NULL;
+    }
     DMMotorInstance *motor = calloc(1, sizeof *motor);
     if (!motor) Error_Handler();
     
+    motor->range = *range;
     motor->motor_settings = config->controller_setting_init_config;
     PIDInit(&motor->current_PID, &config->controller_param_init_config.current_PID);
     PIDInit(&motor->speed_PID, &config->controller_param_init_config.speed_PID);
@@ -133,7 +148,7 @@ uint8_t DMMotorNearestPosRef(DMMotorInstance *motor, float target_abs, float *cm
     float d = target_abs - m->total_position;
     d -= PI2 * floorf((d + PI) / PI2); // 归一化到 [-π, π)
     float c = m->position + d;
-    if (c > DM_P_MAX || c < DM_P_MIN)
+    if (c > motor->range.p_max || c < (-motor->range.p_max))
         return 0;
     *cmd = c;
     return 1;
@@ -161,24 +176,24 @@ void DMMotorTask(void const *argument)
         if (!motor->measure.init_flag)
         {
             /* 还没收到过反馈：发 Kp=Kd=T=0 的空帧，只为让电机回一帧反馈，不出力 */
-            motor_send_mailbox.position_des = MotorFloatToUint(0, DM_P_MIN, DM_P_MAX, 16);
-            motor_send_mailbox.velocity_des = MotorFloatToUint(0, DM_V_MIN, DM_V_MAX, 12);
-            motor_send_mailbox.torque_des = MotorFloatToUint(0, DM_T_MIN, DM_T_MAX, 12);
+            motor_send_mailbox.position_des = MotorFloatToUint(0, (-motor->range.p_max), motor->range.p_max, 16);
+            motor_send_mailbox.velocity_des = MotorFloatToUint(0, (-motor->range.v_max), motor->range.v_max, 12);
+            motor_send_mailbox.torque_des = MotorFloatToUint(0, (-motor->range.t_max), motor->range.t_max, 12);
             motor_send_mailbox.Kp = 0;
             motor_send_mailbox.Kd = 0;
         }
         else if (motor->ctrl_mode == DM_CTRL_TORQUE)
     {    
        
-        LIMIT_MIN_MAX(set, DM_T_MIN, DM_T_MAX);
-        motor_send_mailbox.position_des = MotorFloatToUint(0, DM_P_MIN, DM_P_MAX, 16);
-        motor_send_mailbox.velocity_des = MotorFloatToUint(0, DM_V_MIN, DM_V_MAX, 12);
-        motor_send_mailbox.torque_des = MotorFloatToUint(set, DM_T_MIN, DM_T_MAX, 12);
+        LIMIT_MIN_MAX(set, (-motor->range.t_max), motor->range.t_max);
+        motor_send_mailbox.position_des = MotorFloatToUint(0, (-motor->range.p_max), motor->range.p_max, 16);
+        motor_send_mailbox.velocity_des = MotorFloatToUint(0, (-motor->range.v_max), motor->range.v_max, 12);
+        motor_send_mailbox.torque_des = MotorFloatToUint(set, (-motor->range.t_max), motor->range.t_max, 12);
         motor_send_mailbox.Kp = 0.0f;
         motor_send_mailbox.Kd = 0.0f;
 
         if(motor->stop_flag == MOTOR_STOP)
-            motor_send_mailbox.torque_des = MotorFloatToUint(0, DM_T_MIN, DM_T_MAX, 12);
+            motor_send_mailbox.torque_des = MotorFloatToUint(0, (-motor->range.t_max), motor->range.t_max, 12);
     }
 
     else  // DM_CTRL_POSITION
@@ -186,18 +201,18 @@ void DMMotorTask(void const *argument)
         // ===== 位置保持模式 =====
         // pid_ref 此时语义是：目标位置（弧度）
         float target_pos = set;
-        LIMIT_MIN_MAX(target_pos, DM_P_MIN, DM_P_MAX);
+        LIMIT_MIN_MAX(target_pos, (-motor->range.p_max), motor->range.p_max);
 
-        motor_send_mailbox.position_des = MotorFloatToUint(target_pos, DM_P_MIN, DM_P_MAX, 16);
-        motor_send_mailbox.velocity_des = MotorFloatToUint(0.0f, DM_V_MIN, DM_V_MAX, 12);
-        motor_send_mailbox.torque_des   = MotorFloatToUint(0.0f, DM_T_MIN, DM_T_MAX, 12); // 前馈力矩=0
+        motor_send_mailbox.position_des = MotorFloatToUint(target_pos, (-motor->range.p_max), motor->range.p_max, 16);
+        motor_send_mailbox.velocity_des = MotorFloatToUint(0.0f, (-motor->range.v_max), motor->range.v_max, 12);
+        motor_send_mailbox.torque_des   = MotorFloatToUint(0.0f, (-motor->range.t_max), motor->range.t_max, 12); // 前馈力矩=0
         motor_send_mailbox.Kp = 560.0f;   // 位置刚度
         motor_send_mailbox.Kd = 4.0f;    // 阻尼，别写0
 
         if (motor->stop_flag == MOTOR_STOP)
         {
             // 急停：力矩清零，Kp/Kd也清，电机无力
-            motor_send_mailbox.torque_des = MotorFloatToUint(0, DM_T_MIN, DM_T_MAX, 12);
+            motor_send_mailbox.torque_des = MotorFloatToUint(0, (-motor->range.t_max), motor->range.t_max, 12);
             motor_send_mailbox.Kp = 0.0f;
             motor_send_mailbox.Kd = 0.0f;
         }
@@ -221,16 +236,19 @@ void DMMotorTask(void const *argument)
 }
 void DMMotorControlInit()
 {
-    char dm_task_name[5] = "dm";
-    // 遍历所有电机实例,创建任务
+    static char names[DM_MOTOR_CNT][4];
     if (!idx)
         return;
     for (size_t i = 0; i < idx; i++)
     {
-        char dm_id_buff[2] = {0};
-        __itoa(i, dm_id_buff, 10);
-        strcat(dm_task_name, dm_id_buff);
-        osThreadDef(dm_task_name, DMMotorTask, osPriorityNormal, 0, 128);
-        dm_task_handle[i] = osThreadCreate(osThread(dm_task_name), dm_motor_instance[i]);
+        // CMSIS 宏会把标识符转成字符串，显式指定每个实例的持久名称。
+        names[i][0] = 'd';
+        names[i][1] = 'm';
+        names[i][2] = '0' + i;
+        osThreadDef(dm, DMMotorTask, osPriorityNormal, 0, 128);
+        osThreadDef_t def = *osThread(dm);
+        def.name = names[i];
+        dm_task_handle[i] = osThreadCreate(&def, dm_motor_instance[i]);
+        if (!dm_task_handle[i]) Error_Handler();
     }
 }

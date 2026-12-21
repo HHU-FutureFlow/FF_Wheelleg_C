@@ -1,21 +1,15 @@
 #include "debug_mode.h"
+#include "robot_cmd.h"
+#include "gimbal_pitch.h"
 
-#include "cmsis_os.h"
-#include "friction_test.h"
-#include "robot_def.h"
-
-#if !defined(ONE_BOARD) || CHASSIS_USE_N630_VESC
-#error "Bench firmware requires ONE_BOARD and C620 wheel drives"
-#endif
-
+// 云台台架保留正常遥控和板间发送。每轴只有一个 2 ms 控制入口。
 void DebugModeInit(void)
 {
-    ChassisActuators_s motors;
-    ChassisActuatorsInit(&motors);
-    FrictionTestInit(&motors);
+    RobotCMDInit();
+    GimbalPitchInit();
 }
 
 void DebugModeTask(void)
 {
-    FrictionTestUpdate(osKernelSysTick());
+    GimbalPitchControl();
 }

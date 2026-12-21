@@ -73,7 +73,7 @@ include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/application)
 include_sub_directories_recursively(${CMAKE_SOURCE_DIR}/Inc)
 
 # add source, only surfix .c
-file(GLOB_RECURSE SOURCES
+file(GLOB_RECURSE SOURCES CONFIGURE_DEPENDS
     "Drivers/*.c"
     "Src/*.c"
     "Middlewares/*.c"
@@ -112,13 +112,25 @@ endif ()
 # Keep the CMake target name extension-free so IDE analyzers do not append ".elf" twice.
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
+set(BENCH_TARGET "Chassis" CACHE STRING "Gimbal or Chassis")
 if(WHEELLEG_DEBUG_MODE)
-    add_library(wheelleg_debug_mode STATIC
-        application/debug_mode/debug_mode.c
-        application/debug_mode/friction_test.c
-        application/debug_mode/step_arc_demo.c
-    )
-    target_link_libraries(basic_framework wheelleg_debug_mode)
+    if(BENCH_TARGET STREQUAL "Gimbal")
+        add_compile_definitions(WHEELLEG_BENCH_TARGET=2)
+        target_sources(basic_framework PRIVATE
+            application/debug_mode/debug_mode.c
+            application/debug_mode/yaw_test.c
+            application/debug_mode/gimbal_wave.c
+            application/debug_mode/yaw_compensation.c
+            application/debug_mode/yaw_ident.c)
+    elseif(BENCH_TARGET STREQUAL "Chassis")
+        add_compile_definitions(WHEELLEG_BENCH_TARGET=1)
+        target_sources(basic_framework PRIVATE
+            application/debug_mode/debug_mode.c
+            application/debug_mode/friction_test.c
+            application/debug_mode/step_arc_demo.c)
+    else()
+        message(FATAL_ERROR "Unsupported bench target for this board")
+    endif()
 endif()
 target_link_libraries(basic_framework ${DSP_NAME} m) # link DSP lib and math lib
 

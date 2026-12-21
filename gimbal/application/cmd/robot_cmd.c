@@ -188,31 +188,15 @@ static void RemoteControlSet(const RC_ctrl_t *input)
 #define WHEELLEG_VX_MAX   1.5f   /* 满杆前后速度幅值 m/s，2026-11-25 按要求 1.0→1.5，待实车验证 */
 #define WHEELLEG_WZ_MAX   2.0f   /* 满杆转向角速度 rad/s,wz>0=左转=LQR yaw正方向 */
 #define RC_CMD_LPF_ALPHA  0.15f  /* 指令一阶低通系数(200Hz,τ≈25ms) */
-#define RC_STICK_SPIN_TH  600.0f /* 右杆水平推到最左/最右(|值|>600,满杆660)触发小陀螺,阈值可按硬件手感调 */
-#define RC_STICK_FWD_DB_SPIN 250.0f /* 小陀螺激活时的前进死区: 推X轴触发陀螺的Y向耦合蹭量(<10%满杆)不再误发前进 */
-
-    /* 前后: 右杆竖直(CH2,两种遥控一致);
-     * 转向: 左杆水平 —— DT7 是 CH2/rocker_l_,FS-i6X SBUS 是 CH4/rocker_l1(台架确认) */
-#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
-#define RC_STICK_TURN rocker_l_
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_SBUS
+    const float stick_forward = input->rc.rocker_l_;
+    const float stick_turn = input->rc.rocker_l1;
 #else
-#define RC_STICK_TURN rocker_l1
+    const float stick_forward = input->rc.rocker_r1;
+    const float stick_turn = input->rc.rocker_l_;
 #endif
-    float stick_forward = (float)input->rc.rocker_r1;
-    float stick_turn    = (float)input->rc.RC_STICK_TURN;
-
-    /* 小陀螺方向判定先于 vx 缩放: 陀螺激活时前进死区分档,防推 X 轴的
-     * Y 向耦合蹭量误发前进指令,污染"纯陀螺机体偏移"测试与比赛边转边推。 */
-    int8_t spin_cmd = 0;
-    if ((float)input->rc.rocker_r_ > RC_STICK_SPIN_TH)
-        spin_cmd = -1;
-    else if ((float)input->rc.rocker_r_ < -RC_STICK_SPIN_TH)
-        spin_cmd = 1;
-    chassis_cmd_send.spin_command = spin_cmd;
-
-    /* 死区 + 归一化缩放(前进死区: 陀螺激活 250 / 常规 20) */
     float vx_cmd = 0.0f, wz_cmd = 0.0f;
-    const float vx_db = (spin_cmd != 0) ? RC_STICK_FWD_DB_SPIN : RC_STICK_DEADBAND;
+    const float vx_db = RC_STICK_DEADBAND;
     if (stick_forward > vx_db)
         vx_cmd = (stick_forward - vx_db) / (660.0f - vx_db) * WHEELLEG_VX_MAX;
     else if (stick_forward < -vx_db)
@@ -277,10 +261,26 @@ static void RemoteStopSwitch(const RC_ctrl_t *input, uint8_t online)
     }
 }
 
+// SBUS ±660，云台初始满杆 1 rad/s。独立于 SW3 行驶开关。
+static float GimbalStickRate(int16_t stick)
+{
+    if (stick > 660) stick = 660;
+    if (stick < -660) stick = -660;
+    if (stick > 20) return -(stick - 20) / 640.0f;
+    if (stick < -20) return -(stick + 20) / 640.0f;
+    return 0;
+}
+
 static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
 {
     static uint8_t leg_gear_armed;
     const uint8_t ready = online && !rc_stopped && !mouse_key_stopped;
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_SBUS
+    chassis_cmd_send.yaw_speed_ref = ready ? GimbalStickRate(input->rc.rocker_r_) : 0;
+    chassis_cmd_send.yaw_enable = ready;
+    gimbal_cmd_send.pitch = ready ? GimbalStickRate(input->rc.rocker_r1) : 0;
+    gimbal_cmd_send.gimbal_mode = ready ? GIMBAL_FREE_MODE : GIMBAL_ZERO_FORCE;
+#endif
     /* SW2 上电先经过中挡才接管腿长，掉线、急停时撤销许可。 */
     if (!ready)
         leg_gear_armed = 0u;
@@ -306,21 +306,6 @@ static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
     }
 
 #if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_SBUS
-#if WHEELLEG_JUMP_ENABLE
-    /* 上电、掉线或急停后先见到在线松杆，防止旧的拉杆跨控制源重放。 */
-    static uint8_t jump_input_armed;
-    if (!ready)
-        jump_input_armed = 0;
-    else if (input->rc.rocker_l_ >= -400)
-    {
-        jump_input_armed = 1;
-        chassis_cmd_send.jump_command = CHASSIS_JUMP_RELEASED;
-    }
-    else if (jump_input_armed)
-    {
-        chassis_cmd_send.jump_command = CHASSIS_JUMP_HELD;
-    }
-#endif
     /* 逐侧触阶请求只由本次遥控行驶中的 SW1 上→下触发。 */
     static uint8_t sw1_seen_up;
     const uint8_t sw1 = input->rc.switch_b;
@@ -497,6 +482,8 @@ static void ChassisControlSet(void)
 }
 
 /* 机器人核心控制任务,200Hz频率运行(必须高于视觉发送频率) */
+static volatile float pitch_rate;
+static volatile uint8_t pitch_allowed;
 void RobotCMDTask()
 {
    // BMI088Acquire(bmi088_test,&bmi088_data) ;
@@ -513,6 +500,9 @@ void RobotCMDTask()
     // 根据gimbal的反馈值计算云台和底盘正方向的夹角,不需要传参,通过static私有变量完成
     CalcOffsetAngle();
     ChassisControlSet();
+    // 500 Hz Pitch 只读取已完成的快照，避免读到每拍初始化时的零力状态。
+    pitch_rate = gimbal_cmd_send.pitch;
+    pitch_allowed = gimbal_cmd_send.gimbal_mode == GIMBAL_FREE_MODE;
 
     // 设置视觉发送数据,还需增加加速度和角速度数据
     // VisionSetFlag(chassis_fetch_data.enemy_color,,chassis_fetch_data.bullet_speed)
@@ -526,4 +516,14 @@ void RobotCMDTask()
 #endif // GIMBAL_BOARD
     PubPushMessage(shoot_cmd_pub, (void *)&shoot_cmd_send);
     PubPushMessage(gimbal_cmd_pub, (void *)&gimbal_cmd_send);
+}
+
+int RobotCMDPitchPermitted(void)
+{
+    return pitch_allowed && RemoteControlIsOnline();
+}
+
+float RobotCMDPitchRate(void)
+{
+    return pitch_rate;
 }
