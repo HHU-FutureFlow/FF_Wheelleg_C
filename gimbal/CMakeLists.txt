@@ -112,9 +112,11 @@ endif ()
 # Keep the CMake target name extension-free so IDE analyzers do not append ".elf" twice.
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
-set(BENCH_TARGET "Gimbal" CACHE STRING "Gimbal or Chassis")
+set(BENCH_TARGET "Gimbal" CACHE STRING "Gimbal, Chassis or Recovery")
 if(WHEELLEG_DEBUG_MODE)
-    if(BENCH_TARGET STREQUAL "Gimbal")
+    if(BENCH_TARGET STREQUAL "Recovery")
+        add_compile_definitions(RECOVERY_BENCH=1 WHEELLEG_BENCH_TARGET=3)
+    elseif(BENCH_TARGET STREQUAL "Gimbal")
         add_compile_definitions(WHEELLEG_BENCH_TARGET=2)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c

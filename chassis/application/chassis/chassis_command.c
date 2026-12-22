@@ -51,6 +51,11 @@ uint8_t ChassisCommandReceive(Chassis_Ctrl_Cmd_s *cmd)
     }
     __set_PRIMASK(mask);
 
+#if RECOVERY_BENCH
+    // 区分底盘收不到帧和云台板收到遥控失联，供唯一 DAP 入口观察。
+    extern volatile uint8_t rec_can_online;
+    rec_can_online = received;
+#endif
     /* LINK_LOST 直接置 STOPPED 并进入六电机零力门，不收腿、不触发翻身确认。 */
     if (!received)
         *cmd = (Chassis_Ctrl_Cmd_s){.chassis_mode = CHASSIS_NO_FOLLOW,

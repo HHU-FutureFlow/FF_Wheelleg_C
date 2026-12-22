@@ -63,7 +63,7 @@ void StartCHASSISTASK(void const *argument);
  */
 void OSTaskInit()
 {
-#if !WHEELLEG_DEBUG_MODE
+#if !WHEELLEG_DEBUG_MODE || RECOVERY_BENCH
     osThreadDef(instask, StartINSTASK, osPriorityAboveNormal, 0, 1024);
     insTaskHandle = osThreadCreate(osThread(instask), NULL); // 由于是阻塞读取传感器,为姿态解算设置较高优先级,确保以1khz的频率执行
     // // 后续修改为读取传感器数据准备好的中断处理,
@@ -119,10 +119,17 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
         // 1kHz
         ins_start = DWT_GetTimeline_ms();
         INS_Task();
+#if RECOVERY_BENCH
+        extern volatile uint8_t rec_imu_read_ok;
+        extern volatile uint32_t rec_imu_tick;
+        if (rec_imu_read_ok) rec_imu_tick = osKernelSysTick();
+#endif
         ins_dt = DWT_GetTimeline_ms() - ins_start;
         if (ins_dt > 1)
             LOGERROR("[freeRTOS] INS Task is being DELAY! dt = [%f]", &ins_dt);
-        VisionSend(); // 解算完成后发送视觉数据,但是当前的实现不太优雅,后续若添加硬件触发需要重新考虑结构的组织
+#if !RECOVERY_BENCH
+        VisionSend();
+#endif
         osDelay(1);
     }
 }

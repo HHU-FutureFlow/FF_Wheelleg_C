@@ -25,7 +25,7 @@
 #include "chassis.h"
 #endif
 
-#if defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD) && !RECOVERY_BENCH
 #include "gimbal_pitch.h"
 #if GIMBAL_BENCH
 #include "gimbal_imu_tx.h"
@@ -78,7 +78,7 @@ void OSTaskInit()
     insTaskHandle = osThreadCreate(osThread(instask), NULL);
 
 #endif
-#if !GIMBAL_BENCH
+#if !GIMBAL_BENCH && !RECOVERY_BENCH
     osThreadDef(motortask, StartMOTORTASK, osPriorityNormal, 0, 256);
     motorTaskHandle = osThreadCreate(osThread(motortask), NULL);
 #endif
@@ -86,7 +86,7 @@ void OSTaskInit()
     osThreadDef(daemontask, StartDAEMONTASK, osPriorityNormal, 0, 128);
     daemonTaskHandle = osThreadCreate(osThread(daemontask), NULL);
 
-#if !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH
+#if !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH || RECOVERY_BENCH
     osThreadDef(robottask, StartROBOTTASK, osPriorityNormal, 0, 1024);
     robotTaskHandle = osThreadCreate(osThread(robottask), NULL);
 #endif
@@ -110,12 +110,14 @@ void OSTaskInit()
     uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
 
 #endif
-#if defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD) && !RECOVERY_BENCH
     osThreadDef(pitchtask, StartPitchTask, osPriorityAboveNormal, 0, 512);
     if (osThreadCreate(osThread(pitchtask), NULL) == NULL)
         Error_Handler();
 #endif
+#if !RECOVERY_BENCH
     DMMotorControlInit();
+#endif
 }
 
 __attribute__((noreturn)) void StartINSTASK(void const *argument)

@@ -11,6 +11,8 @@ typedef struct
     float hip_pitch_scale;
 } LQR_FeedbackOptions_s;
 
+extern volatile uint8_t lqr_k_band; /* K 与 LESO 同步，0..7 对应 100..400 mm */
+void LQR_SelectInitialBand(float length); /* 仅普通收腿转 S4 时按实测平均腿长选最近档 */
 float LQR_PositionError(float error, float deadband);
 
 /* 两个掩码位序为左、右。受阻侧切轮，只有 step_leg_mask 侧读动作参考，

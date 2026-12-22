@@ -112,9 +112,15 @@ endif ()
 # Keep the CMake target name extension-free so IDE analyzers do not append ".elf" twice.
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
-set(BENCH_TARGET "Chassis" CACHE STRING "Gimbal or Chassis")
+set(BENCH_TARGET "Chassis" CACHE STRING "Gimbal, Chassis or Recovery")
 if(WHEELLEG_DEBUG_MODE)
-    if(BENCH_TARGET STREQUAL "Gimbal")
+    if(BENCH_TARGET STREQUAL "Recovery")
+        target_compile_options(basic_framework PRIVATE -fno-fast-math)
+        add_compile_definitions(RECOVERY_BENCH=1 WHEELLEG_BENCH_TARGET=3)
+        target_sources(basic_framework PRIVATE
+            application/debug_mode/debug_mode.c
+            application/debug_mode/recovery_test.c)
+    elseif(BENCH_TARGET STREQUAL "Gimbal")
         add_compile_definitions(WHEELLEG_BENCH_TARGET=2)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
@@ -134,6 +140,7 @@ if(WHEELLEG_DEBUG_MODE)
         message(FATAL_ERROR "Unsupported bench target for this board")
     endif()
 endif()
+target_sources(basic_framework PRIVATE application/debug_mode/recovery_path.c)
 target_link_libraries(basic_framework ${DSP_NAME} m) # link DSP lib and math lib
 
 add_custom_command(

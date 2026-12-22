@@ -1,7 +1,12 @@
 #include "robot_def.h"
 #include "debug_mode.h"
 
-#if GIMBAL_BENCH
+#if RECOVERY_BENCH
+#include "recovery_test.h"
+#include "cmsis_os.h"
+void DebugModeInit(void) { RecoveryTestInit(); }
+void DebugModeTask(void) { RecoveryTestUpdate(osKernelSysTick()); }
+#elif GIMBAL_BENCH
 #include "chassis_command.h"
 #include "gimbal_yaw.h"
 #include "gimbal_imu_rx.h"

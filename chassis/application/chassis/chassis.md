@@ -1,5 +1,7 @@
 # chassis
 
+独立 [bench-recovery 收腿停车台架](../../../.Doc/收腿停车台架.md) 由 debug_mode/recovery_test.c 调度，recovery_path.c 处理轨迹和状态。底盘 DAP 观察，SW0 触发，不运行 ChassisTask 或 LQR。
+
 ## CAN1 单向指令接收
 
 单板通过 Message Center 的 chassis_cmd 接收，底盘板由 ChassisInit 注册 CAN1 标准帧 0x312。0x311 预留，当前不发反馈。ChassisTask 只在 CANComm 校验通过并标记更新后，在短临界区复制完整指令，不等待下一帧。未更新时沿用上次快照，尚无超时处置。
@@ -13,6 +15,7 @@
 | 文件 | 职责 |
 | --- | --- |
 | `chassis.c/.h` | 主任务调度骨架：cmd 接收、零力门与停放仲裁、挡位斜坡+IMU 航向修正+遥控目标生成、观测组装、台阶开窗协调、LQR 调用、恢复段输出覆盖、腿长力+roll 补偿、电机输出；`ChassisTask()` 为按序调度 |
+| `chassis_ground.c/.h` | 正式版与台架共用贴地 PD、气弹簧、VMC、关节摩擦和最终限幅，轨迹见 [recovery_path.c](../debug_mode/recovery_path.c) |
 | `chassis_park.c/.h` | SWA 停放时生成双腿收短参考，处理到位、取消、异常撤力与恢复 |
 | `chassis_recovery.c/.h` | 统一恢复状态机 S0~S7（起立/折叠快转/翻身）+ T3 翻倒保护 + 全部 rec 前缀/prot 前缀可调参数；零力沿经 `Recovery_Notify*`、台阶接管经 `Recovery_StepTakeover` 接入 |
 | `chassis_step_leg.c/.h` | 接触式上台阶单腿动作状态机。高档走髋系弧线，中低档走后摆、收腿、回摆，最后逐侧检查就绪 |
@@ -51,11 +54,12 @@
 
 **普通 SBUS 固件运行中上拨 SWA（SW0、CH7）请求停放。收腿期间六电机仍可出力。** 上电先在线见到上挡，再下拨才允许使能。初始上挡保持零力，不会自动起身或主动收腿。SW3 单独控制行驶许可。
 
-[RemoteStopSwitch](../cmd/robot_cmd.c) 记录停放意图，ChassisControlSet 持续发布 CHASSIS_PARK_REQUEST。停放时不接受新的行驶、跳跃或触阶操作。底盘已完成起立且具备姿态、承载和反馈条件时，[ChassisPark_Update](chassis_park.c) 按默认 0.20 m/s 向 0.13 m 收短双腿，保留平衡。两侧实测均不高于 0.14 m 并连续保持 500 拍后撤力。判据只检查腿长与时间，不能保证机身已触地。
+[云台板 RemoteStopSwitch](../../../gimbal/application/cmd/robot_cmd.c) 发送普通版停放意图。两板均选择正式固件，勿混用 bench-recovery。
 
-- 收腿中下拨且平衡、反馈仍有效，取消停放。从已撤力的停放状态下拨，需要反馈就绪才恢复。翻身等待保留原确认逻辑。
-- 不具备收腿条件、反馈失效、平衡丢失、停放中遥控离线或超过 3 s，可能直接撤力。使能行驶期间遥控离线仍按原有 VT‑02 仲裁或站立锁定处理。
-- EP 查看 chassis_park_state（0 空闲、1 收腿、2 停放锁存）、chassis_park_result、双腿实测与参考值、六路输出。台架调试保留独立入口。
+- 普通趴地从 S0 进入 S3，轮指令为零。收腿参考走完后，两侧实测世界系腿角绝对值小于 0.10 rad、腿长距 106 mm 小于 30 mm、Pitch 和 Roll 分别在 ±0.5 / ±0.6 rad 内才接入 S4。无额外驻留。S4 按实测平均腿长选最近档，保持 106 mm，沿用 400 ms 接管。S5 从实测长度起升，默认 200 mm/s 至 250 mm，再交给挡位。折叠、翻身与登阶沿用原路径。
+- 平衡停放从 S5 完成升腿后开始。保持平衡降至 106 mm，两侧实测均不高于 116 mm，且参考到终点或出现轮端卸载时，转入轮零力反向释放。这里用几何和轮端信号推定支撑，未直接测导轮接触。S3 中途上拨从实测位形反向释放。双腿均达到 360 mm 后零力。
+- 平衡降腿中下拨可取消。进入反向释放后先完成释放，若此时仍下拨，正式版下一拍可重新判姿。接管或升腿尚未完成时上拨、姿态或反馈异常、双板断联、平衡降腿超时 3 s 等情况可直接撤力。贴地段无阶段超时，受阻时可能持续出力。
+- EP 看 prone_rec_state、rec2_ramp、lift_top、lqr_k_band、ten_balance_observe、ten_targets、chassis_dbg.Tw_cmd、chassis_dbg.joint_T_cmd。chassis_park_state 为 0 空闲、1 平衡降腿、2 停放锁存、3 反向释放。rec_state、rec_target、rec_actual 仅表示贴地轨迹，接管后以正式状态量为准。台架调试保留独立入口。
 
 ## 反馈计算与使用范围
 
@@ -106,7 +110,7 @@ float force = PIDCalculateWithRate(&leg, length, target_length, speed, target_sp
 
 ## V15 无云台过渡版（2026-12-17）
 
-左右腿 α 加数分别为 +1.946381、+2.379356 rad，含前移 3° 修正。β 加数分别为 +1.931411、−3.112840 rad。轮距 434 mm，25 cm 档共用偏置 −0.069 rad，折叠判据 0.145 m 和 0.90 rad。六档 LQR 与 LESO 表来自同一版单板源码。下文历史单板数据仅作参考，双板尚未实测。
+左右腿 α 加数分别为 +1.946381、+2.379356 rad，含前移 3° 修正。β 加数分别为 +1.931411、−3.112840 rad。轮距 434 mm，25 cm 档共用偏置 −0.069 rad，折叠判据 0.145 m 和 0.90 rad。K 与 LESO 共用 0～7 档，对应 100、125、150、200、250、300、350、400 mm。新增低位两档使用 14.8 kg 模型，原六档 K 与历史 LESO 保留。下文历史单板数据仅作参考，双板尚未实测。
 
 ## 换腿长时的共用摆角偏置
 

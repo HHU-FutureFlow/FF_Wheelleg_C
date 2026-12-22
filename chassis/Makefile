@@ -165,6 +165,8 @@ application/chassis/chassis_gas_spring.c \
 application/chassis/chassis_utils.c \
 application/chassis/chassis_step_leg.c \
 application/chassis/chassis_recovery.c \
+application/chassis/chassis_ground.c \
+application/debug_mode/recovery_path.c \
 application/chassis/chassis_park.c \
 application/chassis/LQR.c \
 application/chassis/leso_tables.c \

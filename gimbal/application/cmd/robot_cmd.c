@@ -486,6 +486,23 @@ static volatile float pitch_rate;
 static volatile uint8_t pitch_allowed;
 void RobotCMDTask()
 {
+#if RECOVERY_BENCH
+    // 专用标记仅在两板均为收腿台架时生效。普通底盘收到此帧仍是零力。
+    RC_ctrl_t sw = {0};
+    Chassis_Ctrl_Cmd_s bench = {.chassis_mode = CHASSIS_ZERO_FORCE,
+                               .park_command = CHASSIS_PARK_LINK_LOST};
+    static uint32_t sequence;
+    bench.chassis_speed_buff = 0x52454331; // REC1，普通协议中不作为动作许可
+    bench.step_window_request = ++sequence;
+    if (RemoteControlRead(&sw))
+    {
+        bench.rc_forward = 1;
+        if (switch_is_up(sw.rc.switch_right)) bench.park_command = 0xA1;
+        if (switch_is_down(sw.rc.switch_right)) bench.park_command = 0xA2;
+    }
+    CANCommSend(cmd_can_comm, (void *)&bench);
+    return;
+#endif
    // BMI088Acquire(bmi088_test,&bmi088_data) ;
     // 从其他应用获取回传数据
 #ifdef ONE_BOARD

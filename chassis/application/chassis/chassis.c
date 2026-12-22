@@ -28,6 +28,7 @@
 #include "chassis_step_leg.h"
 #include "chassis_recovery.h"
 #include "chassis_park.h"
+#include "chassis_ground.h"
 #include "chassis_slip.h"
 #include "chassis_state.h"
 #include "daemon.h"
@@ -73,9 +74,9 @@ static Chassis_Ctrl_Cmd_s chassis_cmd_recv;
  * 低频晃动→roll_kp 降到 250。 */
 volatile float leg_kp_pos = 1600.0f;    /* N/m, 腿长位置刚度 */
 volatile float leg_kv_vel = 200.0f;     /* N/(m/s), 腿长轴向阻尼 */
-volatile float leg_theta_offset_rad = -0.069f; /* 25 cm 基准，V15 原 -0.07 时静差约 +25 cm，2026-12-17 调整待实测 */
+volatile float leg_theta_offset_rad = -0.08f; /* 25 cm 基准，V15 原 -0.07 时静差约 +25 cm，2026-12-17 调整待实测 */
 volatile float leg_theta_offset_short_delta_rad = -0.03f; /* rad，15 cm 相对基准，初值待实车 */
-volatile float leg_theta_offset_long_delta_rad = +0.01f;  /* rad，35 cm 相对基准，初值待实车 */
+volatile float leg_theta_offset_long_delta_rad = +0.04f;  /* rad，35 cm 相对基准，初值待实车 */
 volatile float roll_kp    = 400.0f;     /* N/rad, roll 补偿刚度 */
 volatile float roll_kd    = 20.0f;      /* N/(rad/s), roll 补偿阻尼 */
 
@@ -130,7 +131,7 @@ volatile float spin_wz = 6.0f; /* rad/s, 陀螺转速幅值(左转正); 低值�
  * SW2 三挡由 cmd 层解析下发(leg_length_target: 0.15/0.25/0.35, 0=不使用→恒 rec_l_rise),
  * 此处斜坡跟踪(leg_switch_rate); 态5 起立斜坡顶点仍固定 rec_l_rise(起立位形只用
  * 验证过的 0.25), 双腿到顶沿重锚 ramp 防阶跃, 之后平衡/行驶/锁定的维持目标由挡位
- * 接管。态1~4/6/7 恢复流程不接。LQR K 带按实测腿长自动切换(0.15~0.40 全覆盖)。 */
+ * 接管。态1~4/6/7 恢复流程不接。LQR K 带按实测腿长自动切换(0.10~0.40 全覆盖)。 */
 volatile float leg_len_cmd_ramp = 0.25f;   /* m, 挡位腿长斜坡当前值(ep 可读) */
 volatile float leg_switch_rate  = 0.0005f; /* m/tick = 5cm/s @1kHz, 挡位切换斜率 */
 /* 挡位斜坡本拍增量: 挡位块每拍置 0 后按斜坡计算, 态5 到顶沿接管时读(recovery extern) */
@@ -747,17 +748,24 @@ static void ChassisApplyRecoveryOverride(float l_theta_body, float r_theta_body)
         !(prone_rec_state >= PRS_EXTEND && prone_rec_state <= PRS_PUSH))
         return;
 
-    /* 机体系连续目标过顶时先回绕误差。摆速加回 Gyro[0]，与机体系角度一致。 */
+    /* 旧恢复使用机体系，普通贴地接管保持世界系角度和角速度。 */
     static PIDInstance swing[2];
     swing[0].Kp = swing[1].Kp = flip ? prot_kp_theta : rec_pd_kp;
     swing[0].Kd = swing[1].Kd = flip ? prot_kd_theta : rec_pd_kd;
     swing[0].MaxOut = swing[1].MaxOut = flip ? prot_tp_max : rec_pd_tp_max;
+    if (blend && rec_ground_rise)
+    {
+        // 低位交接延续世界系零角，避免在非零 Pitch 下突然换到机体系。
+        l_theta_body = ten_balance_observe.l_theta;
+        r_theta_body = ten_balance_observe.r_theta;
+    }
+    const float body_rate = blend && rec_ground_rise ? 0.0f : chassis_IMU_data->Gyro[0];
     const float left = WrapPi((flip ? ten_targets.l_theta_target : cur_l) - l_theta_body);
     const float right = WrapPi((flip ? ten_targets.r_theta_target : cur_r) - r_theta_body);
     const float lt4 = PIDCalculateWithRate(&swing[0], 0, left,
-        ten_balance_observe.l_dtheta + chassis_IMU_data->Gyro[0], 0);
+        ten_balance_observe.l_dtheta + body_rate, 0);
     const float rt4 = PIDCalculateWithRate(&swing[1], 0, right,
-        ten_balance_observe.r_dtheta + chassis_IMU_data->Gyro[0], 0);
+        ten_balance_observe.r_dtheta + body_rate, 0);
 
     if (blend)
     {
@@ -860,6 +868,38 @@ static void ChassisMotorOutput(uint8_t out_gate, const ten_balance_target *contr
     }
 }
 
+// 导轮支撑时不经过平衡输出，四关节沿用台架的限幅与补偿，轮端始终写零。
+static void ChassisGroundOutput(RecoveryState phase, int start, float vl, float vr)
+{
+    DMMotorInstance *joints[] = {r_front_8009_motor, r_behind_8009_motor,
+                                 l_front_8009_motor, l_behind_8009_motor};
+    DJIMotorSetRef(l_wheel_motor,0);
+    DJIMotorSetRef(r_wheel_motor,0);
+    for (unsigned i=0; i<2; ++i)
+    {
+        chassis_dbg.Tw_cmd[i] = chassis_dbg.wheel_T_base[i] = 0;
+        chassis_dbg.wheel_ff[i] = chassis_dbg.wheel_ref_speed[i] = 0;
+    }
+    float command[4];
+    int result = ChassisParkFeedbackReady() ?
+        GroundMotion(phase,start,HAL_GetTick(),vl,vr,command) : -1;
+    if (result <= 0)
+    {
+        ChassisPark_Stop(result ? CHASSIS_PARK_RESULT_FEEDBACK : CHASSIS_PARK_RESULT_REACHED);
+        rec_state = result ? FAULT : PARKED;
+        ChassisZeroForceEdge(1,0);
+        return;
+    }
+    dbg_len_l = rec_target[0].l;
+    dbg_len_r = rec_target[1].l;
+    for (unsigned j=0; j<4; ++j)
+    {
+        chassis_dbg.joint_T_cmd[j] = command[j];
+        DMMotorSetCtrlMode(joints[j],DM_CTRL_TORQUE);
+        DMMotorSetRef(joints[j],command[j]);
+    }
+}
+
 void ChassisTask()
 {
     ChassisDbgUpdate();
@@ -904,7 +944,8 @@ void ChassisTask()
     last_step_request = chassis_cmd_recv.step_window_request;
     const chassis_park_cmd_e park_command = (chassis_park_cmd_e)chassis_cmd_recv.park_command;
     const uint8_t hard_stop = chassis_cmd_recv.chassis_mode == CHASSIS_ZERO_FORCE;
-    const uint8_t was_retracting = chassis_park_state == CHASSIS_PARK_RETRACTING;
+    const uint8_t was_retracting = chassis_park_state == CHASSIS_PARK_RETRACTING ||
+                                   chassis_park_state == CHASSIS_PARK_RELEASING;
     if (park_command == CHASSIS_PARK_LINK_LOST)
         ChassisPark_Stop(CHASSIS_PARK_RESULT_LINK_LOST);
     else if (hard_stop && was_retracting)
@@ -1055,6 +1096,19 @@ void ChassisTask()
                l_front_8009_motor->measure.torque, l_behind_8009_motor->measure.torque,
                gas_enabled ? gas_r : 0.0f, gas_enabled ? gas_l : 0.0f, 0.001f);
 
+    // 缓释期间跳过 S5 和翻倒判定，后摆是预期动作。此前已处理急停和断联。
+    if (chassis_park_state == CHASSIS_PARK_RELEASING)
+    {
+        ChassisGroundOutput(PARK_RELEASE,0,l_dot,r_dot);
+        return;
+    }
+    if (rec_ground_rise && prone_rec_state == PRS_PUSH && park_command == CHASSIS_PARK_REQUEST)
+    {
+        chassis_park_state = CHASSIS_PARK_RELEASING;
+        ChassisGroundOutput(PARK_RELEASE,1,l_dot,r_dot);
+        return;
+    }
+
     const uint8_t protected_air_at_start = ChassisProtectedAirMask(StepLegMotion_ActiveMask());
 
     /* ===== T3 机体系摆角 θ_body（2026-11-05, 函数级作用域）=====
@@ -1084,6 +1138,17 @@ void ChassisTask()
     const uint8_t rec_stage_changed = Recovery_Update(pitch_rad, roll_rad,
                                                       l_theta_body, r_theta_body,
                                                       chassis_cmd_recv.chassis_mode);
+
+    if (rec_ground_rise && prone_rec_state == PRS_PUSH)
+    {
+        if (park_command == CHASSIS_PARK_REQUEST)
+        {
+            chassis_park_state = CHASSIS_PARK_RELEASING;
+            ChassisGroundOutput(PARK_RELEASE,1,l_dot,r_dot);
+        }
+        else ChassisGroundOutput(RETRACT,rec_state == PLAN,l_dot,r_dot);
+        return;
+    }
 
     /* ===== 态1~5: 统一恢复流程与 T3 监控均已移入 chassis_recovery.c ===== */
 
@@ -1241,7 +1306,7 @@ void ChassisTask()
             .now_ms = now_ms,
             .length = {ten_balance_observe.l_leg_length, ten_balance_observe.r_leg_length},
             .can_balance = prone_rec_state == PRS_DONE && lift_top && rec6_anchor &&
-                           !wheel_block_mask &&
+                           !step_leg_mask &&
                            fabsf(l_theta_body) <= REC_UPRIGHT_THETA_RAD &&
                            fabsf(r_theta_body) <= REC_UPRIGHT_THETA_RAD &&
                            fabsf(pitch_rad) <= REC_UPRIGHT_PITCH_RAD &&
@@ -1251,10 +1316,16 @@ void ChassisTask()
                            jump_ref.length_target[1] <= 0.0f
 #endif
                            ,
+            .wheels_air = protected_air_mask,
             .feedback_ready = ChassisParkFeedbackReady(),
         };
         ChassisParkReference_s park_ref;
         ChassisPark_Update(&park_input, &park_ref);
+        if (chassis_park_state == CHASSIS_PARK_RELEASING)
+        {
+            ChassisGroundOutput(PARK_RELEASE,1,l_dot,r_dot);
+            return;
+        }
         if (chassis_park_state == CHASSIS_PARK_STOPPED)
         {
             ChassisZeroForceEdge(1, 0);

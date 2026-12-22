@@ -1,11 +1,13 @@
-"""Run after building all five variants."""
+"""Run after building all seven variants."""
 from pathlib import Path
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
 variants = {
+    "gimbal/build/bench-recovery": "RobotCMDTask",
+    "chassis/build/bench-recovery": "ChassisActuatorsInit RecoveryTestUpdate RecoveryStep",
     "gimbal/build": "RobotCMDTask GimbalPitchInit StartPitchTask",
-    "chassis/build": "ChassisInit ChassisActuatorsInit ChassisTask GimbalYawInit StartYawTask",
+    "chassis/build": "ChassisInit ChassisActuatorsInit ChassisTask GimbalYawInit StartYawTask GroundMotion",
     "gimbal/build/bench-gimbal": "RobotCMDTask GimbalPitchInit StartPitchTask PitchTestUpdate PitchInertia PitchRamp GimbalImuTxInit GimbalImuTxSend",
     "chassis/build/bench-gimbal": "GimbalYawInit StartYawTask YawTestUpdate YawIdentify GimbalImuRxInit GimbalImuRxUpdate",
     "chassis/build/bench-debug": "ChassisActuatorsInit FrictionTestUpdate",
@@ -16,6 +18,20 @@ for folder, required in variants.items():
     syms = {line.split()[-1] for line in subprocess.check_output(
         ["arm-none-eabi-nm", "--defined-only", elf], text=True).splitlines() if line.strip()}
     assert all_symbols & syms == set(required.split()), (folder, (all_symbols & syms) ^ set(required.split()))
+    if folder == "chassis/build":
+        assert {"RecoveryPath_Start", "RecoveryPath_Advance", "GroundJointCommands", "LQR_calc",
+                "LQR_SelectInitialBand", "lqr_k_band", "ChassisPark_Update"} <= syms
+        assert not {"RecoveryStep","RecoveryTestUpdate","rec_link"} & syms
+    if "bench-recovery" in folder:
+        assert not syms.intersection({"LQR_calc", "GimbalPitchControl", "GimbalYawControl", "rec_estop"})
+        if folder.startswith("chassis"):
+            assert set(("StartINSTASK INS_Task rec_target rec_actual rec_fault rec_state rec_link "
+                        "rec_can_online rec_output_enabled rec_joint_status rec_joint_online "
+                        "rec_cut_angle rec_path_phase rec_ground_gap rec_progress "
+                        "ChassisCommandReceive chassis_dbg GasSpring_Command").split()) <= syms
+        else:
+            assert "RemoteControlInit" in syms
+            assert not {"DMMotorInit", "MotorControlTask", "DMMotorTask"} & syms
     if "bench-gimbal" in folder:
         assert not syms.intersection({"PowerControlInit", "DJIMotorInit", "MotorControlTask", "ChassisInit"})
         axis = "pitch" if folder.startswith("gimbal") else "yaw"

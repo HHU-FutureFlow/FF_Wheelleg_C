@@ -1,4 +1,6 @@
 #include "chassis_recovery.h"
+#include "chassis_ground.h"
+#include "LQR.h"
 #include "user_lib.h"
 #include "chassis.h"         /* ten_balance_observe / ten_targets / chassis_IMU_data */
 #include "chassis_friction.h" /* LegFrictionPlan_s */
@@ -17,7 +19,8 @@
 extern volatile LegFrictionPlan_s plan_l, plan_r;
 
 /* ===== 统一起立/自救状态机（2026-11-09 重构, 2026-11-14 低重心改版）=====
- * 流程(定稿): 态0 判定 -> 态1 双腿腿长斜坡整理到 0.25(摆角保持锚定)
+ * 普通趴地走 S0→S3 共享贴地轨迹→S4→S5。以下 S1/S2 仅供翻身恢复。
+ * 翻身恢复: 态7 -> 态1 双腿腿长斜坡整理到 0.25(摆角保持锚定)
  *   -> 态2 单向对齐: 规定方向=机体右侧看逆时针(θ 增), 以"逆时针转到髋正下方
  *      的路程"定锚——路程短者锚定, 路程长者沿正向转到锚角(例: 左腿在前右腿在后
  *      -> 左腿逆时针经上方转 180° 到右腿角)。转向只看体系角(θ_body), 机体滑动无关。
@@ -59,6 +62,8 @@ volatile float rec_pd_tp_max = 30.0f;     /* N·m */
 /* ---- 态1~3 统一超时 -> 清确认位回态7 脱力等切档 ---- */
 volatile uint16_t rec_stage_timeout = 8000; /* 8s @1kHz */
 /* ---- 态4 LQR 输出斜坡 ---- */
+/* 普通起立世界系腿角，S4 至升腿和重锚均完成。-0.05 rad 待实车验证。 */
+volatile float rec_theta_offset_rad = -0.05f;
 volatile float rec_lqr_ramp_t = 0.4f;     /* 斜坡时长 s */
 volatile float rec2_ramp      = 0.0f;     /* ep 可读: 斜坡乘子 0~1 */
 volatile float rec_done_zero_rate = 0.5f; /* rad/s，恢复段关节摩擦前馈的参考摆速尺度 */
@@ -102,6 +107,7 @@ volatile uint8_t  prot_force_arm  = 0;      /* ep 置 1 跳过切档直接武装
 
 /* ===== 文件级状态 ===== */
 volatile uint8_t prone_rec_state = 0;
+uint8_t rec_ground_rise;
 /* 态7 确认/武装 + 状态机进入沿标志: 零力进入沿/恢复沿经 Recovery_Notify* 访问 */
 volatile uint8_t prot_armed = 0;
 volatile uint8_t prot_seen_zf = 0;
@@ -162,6 +168,8 @@ void Recovery_NotifyZeroForceExit(void)
 
 void Recovery_RestartDetect(void)
 {
+    rec_ground_rise = 0;
+    rec_state = WAIT_ARM;
     prone_rec_state = PRS_DETECT;
     prone_valid = 0;
     lift_anchor = lift_top = rec6_anchor = 0;
@@ -194,7 +202,7 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
 {
     /* ===== 态0: 上电位形判定 =====
      * 进入(态0 三路位形判定, 见下方判定处): 大 |pitch| 仰翻->态7;
-     *   腿收拢或摆角出竖直带(含双腿伸直摊开瘫)->态1 自动流程; 轮着地直立->态6。 */
+     *   普通趴地→态3，折叠位→态6，轮着地直立→态5。 */
     if (prone_rec_state == PRS_DETECT)
     {
         float ll = ten_balance_observe.l_leg_length;
@@ -213,7 +221,7 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
                  *   脱力等切档(翻身需人确认);
                  * 双腿轮心已在髋下方带内且腿长已收拢(断电常停折叠态, 鼻撑/蹲姿
                  *   pitch 0~1.2 均可) -> 态6 反向快转, 低位直接切 LQR;
-                 * 腿收拢/摆角出竖直带/pitch 明显倾斜/roll 明显侧倾 -> 态1 自动流程
+                 * 腿收拢/摆角出竖直带/pitch 明显倾斜/roll 明显侧倾 -> 态3 贴地收腿
                  *   (pitch 0.5~1.2 的"鼻撑地腿竖直"位形此前漏进 DONE -> LQR 大φ
                  *    误差猛甩; roll 无门则纯侧躺+腿恰好入带同样误判 DONE);
                  * 其余(轮着地直立) -> 态5 站立基线。
@@ -221,6 +229,7 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
                 float L_avg = 0.5f * (ll + rl);
                 if (fabsf(pitch_rad) > 1.2f || fabsf(roll_rad) > 1.2f)
                 {
+                    rec_ground_rise = 0;
                     prone_rec_state = PRS_FLIP;
                 }
                 else if (L_avg < rec_fold_l_th &&
@@ -236,7 +245,10 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
                          fabsf(pitch_rad) > REC_UPRIGHT_PITCH_RAD ||
                          fabsf(roll_rad) > REC_UPRIGHT_ROLL_RAD)
                 {
-                    prone_rec_state = PRS_EXTEND;
+                    // 普通长腿起立复用台架轨迹。翻身后仍经 S1/S2 整理位形。
+                    rec_ground_rise = 1;
+                    rec_state = PLAN;
+                    prone_rec_state = PRS_PUSH;
                 }
                 else
                 {
@@ -252,6 +264,23 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
 
     /* 段切换快照(原态7 块前位置): S0 判定当拍的切换不计入, 态7/T3 触发的切换计入 */
     const uint8_t entry_stage = prone_rec_state;
+    if (rec_ground_rise && prone_rec_state == PRS_PUSH)
+    {
+        // 参考走完后仍须双腿实测进窗，避免在长腿或大摆角下切入轮控。
+        if (rec_state != HOLD ||
+            !(fabsf(ten_balance_observe.l_theta) < rec_align_eps &&
+              fabsf(ten_balance_observe.r_theta) < rec_align_eps &&
+              fabsf(ten_balance_observe.l_leg_length-REC_HEIGHT) < rec_eps_len &&
+              fabsf(ten_balance_observe.r_leg_length-REC_HEIGHT) < rec_eps_len &&
+              fabsf(pitch_rad) <= REC_UPRIGHT_PITCH_RAD &&
+              fabsf(roll_rad) <= REC_UPRIGHT_ROLL_RAD))
+            return 0;
+        rec6_anchor = 0;
+        rec2_ramp = 0;
+        cur_l = cur_r = 0;
+        LQR_SelectInitialBand(0.5f*(ten_balance_observe.l_leg_length + ten_balance_observe.r_leg_length));
+        prone_rec_state = PRS_LQR_RAMP;
+    }
 
     /* ===== 态7: 翻倒过渡/翻身（2026-11-05 SPR 式, 2026-11-09 编号 4->7）=====
      * 进态即脱力（输出闸清零），等操作手"切零力再切出"的确认沿才武装
@@ -601,10 +630,9 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
             rec6_anchor = 1;
             rec6_t = 0;
         }
-        /* 蹲姿保持(2026-11-14): 态3 已联动收拢到 rec_l_low, 斜坡期腿长不动,
-         * LQR 从低位平衡起步; 起立留给态5 在闭环下做。 */
-        ten_targets.l_leg_length_target = rec_l_low;
-        ten_targets.r_leg_length_target = rec_l_low;
+        // 仅普通起立保持 106 mm，避免 S4 参考跳到旧版 130 mm。
+        ten_targets.l_leg_length_target = rec_ground_rise ? REC_HEIGHT : rec_l_low;
+        ten_targets.r_leg_length_target = ten_targets.l_leg_length_target;
         rec6_t++;
         rec2_ramp = (float)rec6_t / (rec_lqr_ramp_t * 1000.0f);
         if (rec2_ramp >= 1.0f)
@@ -626,8 +654,9 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
         {
             lift_l = ten_balance_observe.l_leg_length;
             lift_r = ten_balance_observe.r_leg_length;
-            LIMIT_MIN_MAX(lift_l, rec_l_low, 0.40f);
-            LIMIT_MIN_MAX(lift_r, rec_l_low, 0.40f);
+            const float floor_l = rec_ground_rise ? REC_HEIGHT : rec_l_low;
+            LIMIT_MIN_MAX(lift_l, floor_l, 0.40f);
+            LIMIT_MIN_MAX(lift_r, floor_l, 0.40f);
             lift_anchor = 1;
         }
         const float before_l = lift_l, before_r = lift_r;
@@ -676,6 +705,9 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
             ten_targets.yaw_target = ten_balance_observe.yaw;
             rec6_anchor = 1;
         }
+        /* 与常态腿角偏置同拍交接，兼容先到顶或先重锚。 */
+        if (lift_top && rec6_anchor)
+            rec_ground_rise = 0;
     }
 
     /* 态2/3/6 摆角目标追赶式(prot 态7 同款抗摩擦模式): 目标=实测±恒定超前,
@@ -709,6 +741,7 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
         {
             if (++prot_cnt >= prot_hold)
             {
+                rec_ground_rise = 0;
                 prone_rec_state = PRS_FLIP;
                 prot_armed = 0;
                 prot_seen_zf = 0;
@@ -732,8 +765,9 @@ uint8_t Recovery_Update(float pitch_rad, float roll_rad,
     if (prone_rec_state == PRS_LQR_RAMP || prone_rec_state == PRS_DONE)
     {
         rec_tht_l = rec_tht_r = 0.0f;
-        ten_targets.l_theta_target = 0.0f;
-        ten_targets.r_theta_target = 0.0f;
+        const float theta_ref = rec_ground_rise ? rec_theta_offset_rad : 0.0f;
+        ten_targets.l_theta_target = theta_ref;
+        ten_targets.r_theta_target = theta_ref;
     }
 
     return (prone_rec_state != entry_stage);

@@ -26,6 +26,8 @@
 extern volatile float leg_len_cmd_ramp;  /* m, 挡位腿长斜坡当前值 */
 extern float switch_length_step;         /* m, 挡位斜坡本拍增量(挡位块写, 态5 到顶沿读) */
 
+extern volatile float rec_theta_offset_rad; /* rad，普通起立左右共用，默认 -0.05，待实测 */
+extern uint8_t rec_ground_rise; /* 仅普通趴地 S3→S4→升腿，翻身和折叠沿用旧路径 */
 extern volatile uint8_t prone_rec_state; /* 状态机当前段 0~7 */
 
 /* 状态机产出/共享量（输出覆盖/台阶开窗/跳跃门控读取） */
@@ -40,7 +42,7 @@ extern volatile uint8_t prot_enable;     /* T3 监控使能 */
 
 /* 主流程引用的恢复参数 */
 extern volatile float rec_l_rise;        /* 站立/行驶腿长 m(唯一真源, 偏航模型系数联动) */
-extern volatile float rec_l_low;         /* 蹲姿交接/收腿下限 m */
+extern volatile float rec_l_low;         /* 翻身、折叠及登阶的蹲姿目标，普通贴地起立用 REC_HEIGHT */
 extern volatile float rec_lift_rate;     /* 起立和停放复用，默认 0.0002 m/拍 */
 extern volatile uint16_t rec_hold_ticks; /* 实测到位连续驻留，默认 500 拍 */
 extern volatile float rec_pd_kp;         /* 摆角 PD 态1~4 增益组 */

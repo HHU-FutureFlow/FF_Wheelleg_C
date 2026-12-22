@@ -327,6 +327,9 @@ uint8_t bmi088_gyro_init(void)
     return BMI088_NO_ERROR;
 }
 
+#if RECOVERY_BENCH
+volatile uint8_t rec_imu_read_ok;
+#endif
 void BMI088_Read(IMU_Data_t *bmi088)
 {
     static uint8_t buf[8] = {0};
@@ -342,6 +345,9 @@ void BMI088_Read(IMU_Data_t *bmi088)
     bmi088->Accel[2] = bmi088_raw_temp * BMI088_ACCEL_SEN * bmi088->AccelScale;
 
     BMI088_gyro_read_muli_reg(BMI088_GYRO_CHIP_ID, buf, 8);
+#if RECOVERY_BENCH
+    rec_imu_read_ok = buf[0] == BMI088_GYRO_CHIP_ID_VALUE;
+#endif
     if (buf[0] == BMI088_GYRO_CHIP_ID_VALUE)
     {
         if (caliOffset)

@@ -87,6 +87,21 @@ float K_l040[4][10] =
 };
 */
 
+/* 低位 100/125 mm 同用 14.8 kg 模型，1 kHz，Q/R 不变，未实测。 */
+float K_l010[4][10] = {
+    {-4.836130000e-01f, -7.375800000e-01f, -6.673350000e-01f, -3.689680000e-01f, +3.567742000e+00f, +3.665200000e-01f, +2.206758000e+00f, +2.469170000e-01f, +2.903752000e+00f, +5.136400000e-01f},
+    {-4.836130000e-01f, -7.375800000e-01f, +6.673350000e-01f, +3.689680000e-01f, +2.206758000e+00f, +2.469170000e-01f, +3.567742000e+00f, +3.665200000e-01f, +2.903752000e+00f, +5.136400000e-01f},
+    {-9.047994000e+00f, -1.188176100e+01f, +1.829584000e+00f, +9.862390000e-01f, +4.107772800e+01f, +3.548739000e+00f, +2.544690000e+00f, +1.228080000e+00f, -7.852915000e+00f, +3.779180000e-01f},
+    {-9.047994000e+00f, -1.188176100e+01f, -1.829584000e+00f, -9.862390000e-01f, +2.544690000e+00f, +1.228080000e+00f, +4.107772800e+01f, +3.548739000e+00f, -7.852915000e+00f, +3.779180000e-01f},
+};
+
+float K_l0125[4][10] = {
+    {-5.540660000e-01f, -8.141820000e-01f, -6.555590000e-01f, -3.644860000e-01f, +4.017444000e+00f, +4.159310000e-01f, +2.449815000e+00f, +2.681850000e-01f, +2.811524000e+00f, +4.875870000e-01f},
+    {-5.540660000e-01f, -8.141820000e-01f, +6.555590000e-01f, +3.644860000e-01f, +2.449815000e+00f, +2.681850000e-01f, +4.017444000e+00f, +4.159310000e-01f, +2.811524000e+00f, +4.875870000e-01f},
+    {-8.798508000e+00f, -1.135093000e+01f, +2.083705000e+00f, +1.121899000e+00f, +4.174013700e+01f, +3.642106000e+00f, +2.024166000e+00f, +1.258048000e+00f, -9.415360000e+00f, +1.000280000e-01f},
+    {-8.798508000e+00f, -1.135093000e+01f, -2.083705000e+00f, -1.121899000e+00f, +2.024166000e+00f, +1.258048000e+00f, +4.174013700e+01f, +3.642106000e+00f, -9.415360000e+00f, +1.000280000e-01f},
+};
+
 /* 2026-12-21 V15 带电 14.8 kg，机体 10.452 kg，轮距 434 mm，1 kHz，Q/R 不变。
  * 质心高度沿用 +4.94 mm，俯仰/偏航惯量估算 0.148/0.246 kg·m²，未引入前后偏移。
  * 数据源为工作区 output/V15_14kg8_K/K.csv。仅替换 K，LESO 仍用旧模型，实车待验证。 */
@@ -139,12 +154,18 @@ float K_l040[4][10] =
 };
 
 /* ===== 分带选择: 实测腿长 -> K 组, 1cm 迟滞防抖 =====
- * 带 k 中心 = 0.15 + 0.05k, 相邻带边界 = 0.175 + 0.05k。
- * 上电默认 0.30 带; 恢复流程从低腿长(折叠≈0.11)起步时, 首几次调用会逐带降到 l015。 */
-static float (*const K_sets[6])[10] = { K_l015, K_l020, K_l025, K_l030, K_l035, K_l040 };
-/* 【2026-12-04】提为 volatile 供 ep 直读: 起立升腿跨 0.15/0.20/0.25 三个带,
- * 换带即换 LESO 的 Ae/Be/L 表, 是 d̂ 跳变的触发点, 必须能看到它什么时候换。 */
-volatile uint8_t lqr_k_band = 3;    /* ep 可读: 当前 K/LESO 表下标 0..5 */
+ * 低位两档间距 25 mm，其余 50 mm。沿用原 ±10 mm 迟滞，默认 300 mm。 */
+static const float band_edge[] = {0.1125f,0.1375f,0.175f,0.225f,0.275f,0.325f,0.375f};
+// 长腿收回期间不运行 LQR，首次低位接管不继承上一轮高档迟滞。
+void LQR_SelectInitialBand(float length)
+{
+    uint8_t band = 0;
+    while (band < 7 && length > band_edge[band]) ++band;
+    lqr_k_band = band;
+}
+
+static float (*const K_sets[8])[10] = { K_l010, K_l0125, K_l015, K_l020, K_l025, K_l030, K_l035, K_l040 };
+volatile uint8_t lqr_k_band = 5;
 
 float rate = 1.0f;
 
@@ -178,12 +199,12 @@ volatile float leso_les_gain;
 static leso_t leso_state;
 
 /* 表指针: 下标与 lqr_k_band 同带同切 */
-static const float (*const leso_ae_sets[6])[14] = {
-    leso_Ae_l015, leso_Ae_l020, leso_Ae_l025, leso_Ae_l030, leso_Ae_l035, leso_Ae_l040};
-static const float (*const leso_be_sets[6])[4] = {
-    leso_Be_l015, leso_Be_l020, leso_Be_l025, leso_Be_l030, leso_Be_l035, leso_Be_l040};
-static const float (*const leso_l_sets[6])[10] = {
-    leso_L_l015, leso_L_l020, leso_L_l025, leso_L_l030, leso_L_l035, leso_L_l040};
+static const float (*const leso_ae_sets[8])[14] = {
+    leso_Ae_l010, leso_Ae_l0125, leso_Ae_l015, leso_Ae_l020, leso_Ae_l025, leso_Ae_l030, leso_Ae_l035, leso_Ae_l040};
+static const float (*const leso_be_sets[8])[4] = {
+    leso_Be_l010, leso_Be_l0125, leso_Be_l015, leso_Be_l020, leso_Be_l025, leso_Be_l030, leso_Be_l035, leso_Be_l040};
+static const float (*const leso_l_sets[8])[10] = {
+    leso_L_l010, leso_L_l0125, leso_L_l015, leso_L_l020, leso_L_l025, leso_L_l030, leso_L_l035, leso_L_l040};
 
 float LQR_PositionError(float error, float deadband)
 {
@@ -209,16 +230,16 @@ void LQR_calc(const ten_balance_observation *observe, const ten_balance_target *
     float u[4] = {0.0f, 0.0f, 0.0f, 0.0f};
 
     /* L_avg  = 双腿实测腿长平均值 m, 用来选 K 表工作点
-     * lqr_k_band = K 表下标 0~5(对应腿长 0.15/0.20/0.25/0.30/0.35/0.40 m)
+     * lqr_k_band = K 表下标 0~7(对应腿长 0.100/0.125/0.15/0.20/0.25/0.30/0.35/0.40 m)
      *   带间留 ±0.01 m 迟滞, 防止腿长在带上界抖动时 K 表来回切。
      * K = 当前工作点的增益矩阵指针, 形状 [4][10]: 4 路输出 × 10 维状态。 */
     /* 双腿实测平均腿长选带(双腿由恢复/平衡保持一致, 单腿卡住时取平均仍是合理工作点) */
     float L_avg = 0.5f * (observe->l_leg_length + observe->r_leg_length);
-    while (lqr_k_band < 5 &&
-           L_avg > (0.175f + 0.05f * lqr_k_band) + 0.01f)
+    while (lqr_k_band < 7 &&
+           L_avg > band_edge[lqr_k_band] + 0.01f)
         lqr_k_band++;
     while (lqr_k_band > 0 &&
-           L_avg < (0.175f + 0.05f * (lqr_k_band - 1)) - 0.01f)
+           L_avg < band_edge[lqr_k_band-1] - 0.01f)
         lqr_k_band--;
     float (*K)[10] = K_sets[lqr_k_band];
 
