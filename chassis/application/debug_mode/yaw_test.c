@@ -2,6 +2,8 @@
 #include "gimbal_wave.h"
 #include "bsp_dwt.h"
 
+#define YAW_R2D 57.29577951f
+
 volatile uint8_t yaw_wave_enable = 0;
 volatile uint8_t yaw_wave_type = 0;
 volatile uint8_t yaw_wave_loop = 0;
@@ -18,15 +20,19 @@ volatile float yaw_actual_torque = 0.f;
 volatile float yaw_actual_speed = 0.f;
 volatile float yaw_pid_torque = 0.f;
 volatile float yaw_angle_i_max = 20.94f;
-volatile float yaw_speed_i_max = 7.f;
+volatile float yaw_speed_i_max = 1.f; // 台架标定 2026-12-21：从 7 收紧，防死区积分积出大慢波
 volatile float yaw_angle_d_tau = 0.f;
 volatile float yaw_speed_d_tau = 0.f;
 volatile uint8_t yaw_ramp_test = 0;
 volatile uint8_t yaw_inertia_test = 0;
 volatile float yaw_angle_err = 0.f;
 volatile float yaw_speed_err = 0.f;
+// 度数镜像，仅供 EP 显示，速度环链路不消费。
+volatile float yaw_wave_value_deg = 0.f;    // 激励目标，°/s（角度环时 °）
+volatile float yaw_actual_speed_deg = 0.f;  // 实际速度，°/s
 
-AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed)
+volatile float yaw_feedback_angle_deg, yaw_feedback_speed_deg; // 所选反馈，°、°/s
+AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float feedback)
 {
     static GimbalTestMode_e last;
     static WaveState state;
@@ -44,10 +50,11 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed)
     {
         last = mode;
         last_type = c.type;
-        state = (WaveState){angle, 0, now};
+        state = (WaveState){mode == TEST_ANGLE ? feedback : angle, 0, now};
         YawIdentReset();
         yaw_wave_running = 0;
         yaw_wave_value = 0;
+        yaw_wave_value_deg = 0;
         return (AxisTestInput){0};
     }
     if (mode == TEST_IDLE || mode == TEST_REMOTE)
@@ -63,9 +70,11 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed)
         last = TEST_IDLE;
         yaw_wave_running = 0;
         yaw_wave_value = 0;
+        yaw_wave_value_deg = 0;
         return (AxisTestInput){0};
     }
     yaw_wave_value = value;
+    yaw_wave_value_deg = value * YAW_R2D;
     yaw_wave_running = 1;
     return (AxisTestInput){mode, value, 0};
 }

@@ -4,18 +4,28 @@
 #if GIMBAL_BENCH
 #include "chassis_command.h"
 #include "gimbal_yaw.h"
+#include "gimbal_imu_rx.h"
+#include "yaw_alignment.h"
+#include "yaw_test.h"
+
+extern volatile uint8_t yaw_bench_run;
+extern volatile float yaw_target_angle_deg, yaw_actual_angle_deg;
 
 void DebugModeInit(void)
 {
     ChassisCommandInit();
     GimbalYawInit();
+    GimbalImuRxInit();
 }
 
 void DebugModeTask(void)
 {
     static Chassis_Ctrl_Cmd_s cmd;
     ChassisCommandReceive(&cmd);
+    GimbalImuRxUpdate();
     GimbalYawControl();
+    YawAlignmentUpdate(yaw_bench_run, yaw_target_angle_deg, yaw_actual_angle_deg,
+                       yaw_actual_speed, yaw_position_valid);
 }
 #else
 #include "debug_mode.h"

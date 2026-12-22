@@ -9,6 +9,8 @@
 #include "dm4310_config.h"
 #if GIMBAL_BENCH
 #include "pitch_test.h"
+#include "pitch_imu.h"
+#include "pitch_alignment.h"
 #include "pitch_compensation.h"
 #endif
 #include <math.h>
@@ -17,18 +19,33 @@
 static DMMotorInstance *pitch_motor;
 
 volatile float pitch_target_angle = 0.0f;      // pitch 目标角度，rad（水平为 0，上仰为正）
+#if GIMBAL_BENCH
+// 2026-12-21 台架实测：上仰时原始角减小，反馈和输出统一取反。
+volatile float pitch_zero_angle = -2.682f;
+volatile int8_t pitch_sign = -1;
+#else
 volatile float pitch_zero_angle = -2.7281227f; // 现场水平时读到的原始角度，作为水平 0° 基准，rad
 volatile int8_t pitch_sign = 1;               // 角度/力矩统一方向（2026-12-19 零力矩标定：旧的 pitch_sign=-1 下俯为正，反了；+1 后上仰为正）
+#endif
+#if GIMBAL_BENCH
+// 2026-12-22 IMU 双环实测配置。3 s 角度方波的 ±0.5° 时间达标率为 79.56%。
+volatile float pitch_angle_kp = 10.0f;
+volatile float pitch_angle_ki = 0.0f;          // 角度环 Ki
+volatile float pitch_angle_kd = 0.0f;          // 角度环 Kd
+volatile float pitch_speed_kp = 0.5f;
+volatile float pitch_speed_ki = 0.021f;
+volatile float pitch_speed_kd = 0.0021f;
+#else
 volatile float pitch_angle_kp = 4.0f;          // 角度环 Kp
 volatile float pitch_angle_ki = 0.0f;          // 角度环 Ki
 volatile float pitch_angle_kd = 0.0f;          // 角度环 Kd
 volatile float pitch_speed_kp = 1.2f;          // 速度环 Kp（0.85→1.2，净阻尼就是 Kp，提到 1.2 压 8/16 Hz 纹波）
 volatile float pitch_speed_ki = 0.0f;          // 速度环 Ki（1.0→0：稳态由 FF 负责，Ki 只剩 WAIT 期积分+0.054 抬高起步超调）
 volatile float pitch_speed_kd = 0.0f;          // 速度环 Kd
-#if GIMBAL_BENCH
-volatile float pitch_angle_max_speed = 20.94f;
-#else
+#endif
 volatile float pitch_angle_max_speed = 2.0f;   // 外环输出限幅，rad/s
+#if GIMBAL_BENCH
+volatile uint8_t pitch_bench_run = 0; // 台架 EP 启停：1=允许出力，0=撤力（替代遥控授权）
 #endif
 #if GIMBAL_BENCH
 volatile float pitch_torque_max = 7.0f;
@@ -38,8 +55,14 @@ volatile float pitch_torque_max = 2.0f; // N·m
 
 /* 限位预警/刹车：停止距离 s_stop = v²/(2a) + |v|·T_delay，a=(T_brake−重力−摩擦)/J。
  * 预警线 x_warn = x_limit ∓ (v_max²/(2a) + v_max·T_delay + margin)。 */
+#if GIMBAL_BENCH
+// 电机原始端点 -3.3072 / -2.12081 rad。保护始终使用机械坐标。
+volatile float pitch_limit_max = 0.62520f;
+volatile float pitch_limit_min = -0.56119f;
+#else
 volatile float pitch_limit_max = 0.582f;    // 机械上限位实测值，rad（2026-12-19 零力矩标定：上仰停点）
 volatile float pitch_limit_min = -0.601f;   // 机械下限位实测值，rad（2026-12-19 零力矩标定：下俯停点）
+#endif
 volatile float pitch_limit_margin = 0.02f;  // 预警额外余量，rad
 volatile float pitch_limit_delay_s = 0.02f; // 刹车生效延迟，s
 volatile float pitch_brake_torque = 0.8f;   // 刹车时反向力矩，N·m
@@ -54,6 +77,23 @@ volatile float pitch_debug_angle_err;  // 角度误差，rad
 volatile float pitch_debug_speed_err;  // 速度误差 = 速度目标 - 实测速度，rad/s
 volatile float pitch_debug_speed_ref;  // 角度环输出/速度目标，rad/s
 volatile float pitch_debug_torque;     // 速度环输出/下发力矩，N·m
+volatile float pitch_actual_angle_deg; // 度数镜像，仅供 EP 显示/准度核对
+
+#if GIMBAL_BENCH
+volatile float pitch_target_angle_deg, pitch_actual_speed_deg, pitch_speed_ref_deg;
+volatile float pitch_feedback_angle_deg, pitch_feedback_speed_deg;
+volatile float pitch_angle_err_deg, pitch_imu_diff_deg, pitch_encoder_raw_rad;
+volatile uint8_t pitch_encoder_online;
+
+static void PitchObserve(void)
+{
+    pitch_target_angle_deg = pitch_target_angle * PITCH_DEG_PER_RAD;
+    pitch_speed_ref_deg = pitch_debug_speed_ref * PITCH_DEG_PER_RAD;
+    pitch_angle_err_deg = pitch_debug_angle_err * PITCH_DEG_PER_RAD;
+    PitchAlignmentUpdate(pitch_bench_run, pitch_encoder_online, pitch_target_angle_deg,
+                         pitch_actual_angle_deg, pitch_actual_speed);
+}
+#endif
 
 static PIDInstance pitch_angle_pid; // pitch 角度外环
 static PIDInstance pitch_speed_pid; // pitch 速度内环
@@ -209,9 +249,29 @@ void GimbalPitchControl(void)
     const float raw_angle = pitch_motor->measure.total_position; // pitch 原始角度，rad
     const float raw_velocity = pitch_motor->measure.velocity;    // pitch 原始速度，rad/s
     const float angle = (float)pitch_sign * (raw_angle - pitch_zero_angle); // 水平为 0、上仰为正的角度，rad
+    pitch_actual_angle_deg = angle * 57.29577951f;
     const float velocity = (float)pitch_sign * raw_velocity;                // 同方向的速度，rad/s
     static uint8_t active;
-    uint8_t permitted = dm4310_calibrated && online && RobotCMDPitchPermitted() &&
+#if GIMBAL_BENCH
+    // 台架：EP 启停开关直接授权，遥控器/SW0 不参与，遥控器可关机。
+    const uint8_t ready = PitchImuUpdate(pitch_bench_run);
+    if (!ready)
+        pitch_bench_run = 0; // 失效或运行中切源需重新授权，不在恢复瞬间追赶旧目标
+    const uint8_t cmd_ok = ready && pitch_bench_run == 1u;
+    const float feedback = pitch_angle_source ? pitch_imu_angle : angle;
+    const float feedback_rate = pitch_speed_source ? pitch_imu_speed : velocity;
+    pitch_encoder_online = online && isfinite(angle) && isfinite(velocity);
+    pitch_encoder_raw_rad = raw_angle;
+    pitch_actual_speed_deg = velocity * PITCH_DEG_PER_RAD;
+    pitch_feedback_angle_deg = feedback * PITCH_DEG_PER_RAD;
+    pitch_feedback_speed_deg = feedback_rate * PITCH_DEG_PER_RAD;
+    if (pitch_encoder_online && pitch_imu_online)
+        pitch_imu_diff_deg = remainderf(pitch_actual_angle_deg - pitch_imu_angle_deg, 360.0f);
+#else
+    const uint8_t cmd_ok = RobotCMDPitchPermitted();
+    const float feedback = angle, feedback_rate = velocity;
+#endif
+    uint8_t permitted = dm4310_calibrated && online && cmd_ok &&
                         isfinite(angle) && isfinite(velocity) && (pitch_sign == 1 || pitch_sign == -1) &&
                         pitch_limit_min < pitch_limit_max && BRAKE_J > 0 &&
 #if GIMBAL_BENCH
@@ -227,13 +287,16 @@ void GimbalPitchControl(void)
     pitch_actual_torque = pitch_sign * pitch_motor->measure.torque;
     pitch_actual_angle = angle;
     pitch_actual_speed = velocity;
-    AxisTestInput test = PitchTestUpdate(permitted, angle, velocity);
+    AxisTestInput test = PitchTestUpdate(permitted, angle, velocity, feedback);
     permitted = permitted && test.mode != TEST_IDLE;
 #endif
     if (!permitted || !active)
     {
         active = permitted;
-        PitchReset(online, angle);
+        PitchReset(online, feedback);
+#if GIMBAL_BENCH
+        PitchObserve();
+#endif
         return;
     }
 
@@ -265,7 +328,7 @@ void GimbalPitchControl(void)
     brake = test.brake;
     if (test.mode == TEST_INERTIA || test.mode == TEST_RAMP)
     {
-        pitch_target_angle = angle;
+        pitch_target_angle = feedback;
         torque = test.value;
     }
     else
@@ -274,7 +337,7 @@ void GimbalPitchControl(void)
 #if GIMBAL_BENCH
         if (test.mode == TEST_SPEED)
         {
-            pitch_target_angle = angle;
+            pitch_target_angle = feedback;
             speed_ref = fmaxf(-max_speed, fminf(test.value, max_speed));
         }
         else
@@ -286,21 +349,26 @@ void GimbalPitchControl(void)
             else
 #endif
                 pitch_target_angle += RobotCMDPitchRate() * 0.002f;
-            pitch_target_angle = fminf(pitch_limit_max, fmaxf(pitch_limit_min, pitch_target_angle));
-            speed_ref = PIDCalculate(&pitch_angle_pid, angle, pitch_target_angle);
+            // 把机械剩余行程投影到当前外环坐标，避免拿对地角直接与机械端点比较。
+            const float offset = feedback - angle;
+            pitch_target_angle = fminf(pitch_limit_max + offset,
+                                       fmaxf(pitch_limit_min + offset, pitch_target_angle));
+            speed_ref = PIDCalculate(&pitch_angle_pid, feedback, pitch_target_angle);
         }
-        const float filtered = PitchFilter(velocity);
+        const float filtered = PitchFilter(feedback_rate);
         torque = PIDCalculate(&pitch_speed_pid, filtered, speed_ref);
 #if GIMBAL_BENCH
+        pitch_feedback_speed_deg = filtered * PITCH_DEG_PER_RAD;
         pitch_pid_torque = torque;
-        ff_torque = PitchComp(angle, velocity, speed_ref);
+        // 重力看对地姿态，摩擦和保护看电机相对运动。纯编码器对照允许 IMU 离线。
+        ff_torque = PitchComp(pitch_imu_online ? pitch_imu_angle : angle, velocity, speed_ref);
 #else
         ff_torque = PitchFeedforward(angle, velocity, speed_ref);
 #endif
         torque += ff_torque;
     }
 
-    pitch_debug_angle_err = pitch_target_angle - angle;
+    pitch_debug_angle_err = pitch_target_angle - feedback;
     torque = PitchBrake(torque, angle, velocity, max_speed, brake);
     if (!isfinite(torque) || !isfinite(max_torque) ||
         (angle >= pitch_limit_max && torque > 0) || (angle <= pitch_limit_min && torque < 0))
@@ -311,7 +379,14 @@ void GimbalPitchControl(void)
     DMMotorEnable(pitch_motor);
 
     pitch_debug_speed_ref = speed_ref;
-    pitch_debug_speed_err = speed_ref - velocity;
+#if GIMBAL_BENCH
+    pitch_debug_speed_err = speed_ref - pitch_feedback_speed_deg / PITCH_DEG_PER_RAD;
+#else
+    pitch_debug_speed_err = speed_ref - feedback_rate;
+#endif
     pitch_debug_torque = (float)pitch_sign * torque;
     pitch_debug_ff = (float)pitch_sign * ff_torque;
+#if GIMBAL_BENCH
+    PitchObserve();
+#endif
 }

@@ -120,6 +120,8 @@ if(WHEELLEG_DEBUG_MODE)
             application/debug_mode/debug_mode.c
             application/debug_mode/yaw_test.c
             application/debug_mode/gimbal_wave.c
+            application/debug_mode/gimbal_imu_rx.c
+            application/debug_mode/yaw_alignment.c
             application/debug_mode/yaw_compensation.c
             application/debug_mode/yaw_ident.c)
     elseif(BENCH_TARGET STREQUAL "Chassis")

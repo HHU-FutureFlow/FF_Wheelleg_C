@@ -6,8 +6,8 @@ root = Path(__file__).resolve().parents[1]
 variants = {
     "gimbal/build": "RobotCMDTask GimbalPitchInit StartPitchTask",
     "chassis/build": "ChassisInit ChassisActuatorsInit ChassisTask GimbalYawInit StartYawTask",
-    "gimbal/build/bench-gimbal": "RobotCMDTask GimbalPitchInit StartPitchTask PitchTestUpdate PitchInertia PitchRamp",
-    "chassis/build/bench-gimbal": "GimbalYawInit StartYawTask YawTestUpdate YawIdentify",
+    "gimbal/build/bench-gimbal": "RobotCMDTask GimbalPitchInit StartPitchTask PitchTestUpdate PitchInertia PitchRamp GimbalImuTxInit GimbalImuTxSend",
+    "chassis/build/bench-gimbal": "GimbalYawInit StartYawTask YawTestUpdate YawIdentify GimbalImuRxInit GimbalImuRxUpdate",
     "chassis/build/bench-debug": "ChassisActuatorsInit FrictionTestUpdate",
 }
 all_symbols = set(" ".join(variants.values()).split())
@@ -25,7 +25,20 @@ for folder, required in variants.items():
                        "zero_damping debug_ff pid_torque angle_i_max speed_i_max angle_d_tau speed_d_tau").split():
             assert axis+"_"+suffix in syms, (folder, suffix)
         assert axis+"_pid_enable" not in syms
+        assert axis+"_bench_run" in syms
+        if axis == "pitch":
+            assert {"INS_Init", "INS_Task", "StartINSTASK"} <= syms
+            assert "VisionSend" not in syms
+            assert set(("PitchImuPublish PitchImuUpdate PitchAlignmentUpdate pitch_imu_online "
+                        "pitch_imu_raw_deg pitch_imu_raw_speed pitch_feedback_angle_deg "
+                        "pitch_feedback_speed_deg pitch_encoder_raw_rad pitch_angle_source "
+                        "pitch_speed_source pitch_align_valid pitch_plot_sensor_err_deg").split()) <= syms
+        else:
+            assert set(("yaw_imu_angle yaw_imu_angle_deg yaw_imu_speed yaw_imu_speed_deg "
+                        "pitch_imu_angle_deg gimbal_imu_online gimbal_imu_age_ms gimbal_imu_rx_count "
+                        "gimbal_imu_lost_count gimbal_imu_seq").split()) <= syms
     if "bench-gimbal" not in folder:
+        assert "PitchImuUpdate" not in syms
         assert "WaveNext" not in syms and not any("_wave_enable" in s for s in syms)
         assert not any(s.endswith(("_pid_enable", "_ramp_test", "_speed_test", "_inertia_test",
                                    "_sine_test", "_step_test")) for s in syms)

@@ -3,9 +3,10 @@
 
 volatile uint8_t pitch_ff_enable = 1;
 volatile uint8_t pitch_ff_accel_enable = 1;
-volatile float pitch_ff_g_sin = 0.f;
-volatile float pitch_ff_g_cos = 0.f;
-volatile float pitch_ff_friction = 0.f;
+// 2026-12-22 台架实测值，角度以上仰为正，输出方向由 GimbalPitchControl 统一转换。
+volatile float pitch_ff_g_sin = -0.15f;
+volatile float pitch_ff_g_cos = -0.15f;
+volatile float pitch_ff_friction = 0.255f;
 volatile float pitch_ff_friction_hi = 0.f;
 volatile float pitch_ff_friction_lo = 0.f;
 volatile float pitch_ff_friction_b = 0.f;

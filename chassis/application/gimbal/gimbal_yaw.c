@@ -5,18 +5,31 @@
 #include <math.h>
 #if GIMBAL_BENCH
 #include "yaw_test.h"
+#include "gimbal_imu_rx.h"
+#include "yaw_alignment.h"
 #include "yaw_compensation.h"
 #endif
 
 // 对正车头时的输出轴绝对位置，rad。滑环允许连续旋转。
 volatile float yaw_zero_angle = 1.04429f;
 volatile int8_t yaw_sign = 1;
+#if GIMBAL_BENCH
+// 2026-12-21 编码器台架末次实测，换件后须按当前反馈源复测振荡。
+volatile float yaw_angle_kp = 12.0f;
+#else
 volatile float yaw_angle_kp = 2.0f;
+#endif
 volatile float yaw_angle_ki = 0;
 volatile float yaw_angle_kd = 0;
+#if GIMBAL_BENCH
+volatile float yaw_speed_kp = 1.26f; // 台架标定 2026-12-21：0.5→1.26，配合摩擦前馈消稳态差
+volatile float yaw_speed_ki = 1.0f;  // 台架标定：消平台下滑，配合 i_max=1 防死区积大慢波
+volatile float yaw_speed_kd = 0.001f; // 台架上限 0.01，超过即振
+#else
 volatile float yaw_speed_kp = 0.5f;
 volatile float yaw_speed_ki = 0;
 volatile float yaw_speed_kd = 0;
+#endif
 #if GIMBAL_BENCH
 volatile float yaw_speed_max = 20.94f;
 #else
@@ -28,8 +41,12 @@ volatile float yaw_torque_max = 7.0f;
 volatile float yaw_torque_max = 10.0f;
 #endif
 volatile float yaw_target_angle;
+volatile float yaw_target_angle_deg; // 度数镜像，仅供 EP 显示/准度核对
 volatile float yaw_speed_ref;
 volatile float yaw_torque;
+#if GIMBAL_BENCH
+volatile uint8_t yaw_bench_run = 0; // 台架 EP 启停：1=允许出力，0=撤力（替代遥控/CANComm 授权）
+#endif
 volatile DM_Motor_Measure_s yaw_motor_feedback;
 
 static DMMotorInstance *yaw_motor;
@@ -64,6 +81,7 @@ static void YawReset(float angle)
     PIDReset(&angle_pid);
     PIDReset(&speed_pid);
     yaw_target_angle = angle;
+    yaw_target_angle_deg = yaw_target_angle * 57.29577951f;
     yaw_torque = yaw_speed_ref = 0;
     angle_pid.Last_Measure = angle;
 #if GIMBAL_BENCH
@@ -88,19 +106,31 @@ void GimbalYawControl(void)
     const uint8_t located = YawPositionUpdate(online && dm4310_calibrated && isfinite(speed),
         sample.position, sample.total_position, yaw_zero_angle, sign);
     const float angle = yaw_actual_angle;
-    uint8_t permitted = located && ChassisYawCommand(&rate) &&
+#if GIMBAL_BENCH
+    // 台架：EP 启停开关直接授权，遥控器/SW0/CANComm 不参与，遥控器可关机。
+    const float feedback = yaw_angle_source ? YawAlignedImuAngle() : angle;
+    const float feedback_rate = yaw_speed_source ? yaw_imu_speed : speed;
+    yaw_feedback_angle_deg = feedback * 57.29577951f;
+    yaw_feedback_speed_deg = feedback_rate * 57.29577951f;
+    const uint8_t cmd_ok = yaw_bench_run == 1u;
+#else
+    const float feedback = angle, feedback_rate = speed;
+    const uint8_t cmd_ok = ChassisYawCommand(&rate);
+#endif
+    uint8_t permitted = located && cmd_ok &&
         isfinite(yaw_speed_max) && yaw_speed_max > 0 &&
         isfinite(yaw_torque_max) && yaw_torque_max > 0;
 #if GIMBAL_BENCH
     yaw_actual_torque = sign * sample.torque;
     yaw_actual_speed = speed;
-    AxisTestInput test = YawTestUpdate(permitted, angle, speed);
+    yaw_actual_speed_deg = speed * 57.29577951f;
+    AxisTestInput test = YawTestUpdate(permitted, angle, speed, feedback);
     permitted = permitted && test.mode != TEST_IDLE;
 #endif
     if (!permitted || !active)
     {
         active = permitted;
-        YawReset(isfinite(angle) ? angle : 0);
+        YawReset(isfinite(feedback) ? feedback : 0);
         return;
     }
 
@@ -146,7 +176,7 @@ void GimbalYawControl(void)
 #if GIMBAL_BENCH
         if (test.mode == TEST_SPEED)
         {
-            yaw_target_angle = angle;
+            yaw_target_angle = feedback;
             yaw_speed_ref = fminf(max_speed, fmaxf(-max_speed, test.value));
         }
         else
@@ -158,12 +188,12 @@ void GimbalYawControl(void)
             else
 #endif
                 yaw_target_angle += rate * 0.002f;
-            yaw_speed_ref = PIDCalculate(&angle_pid, angle, yaw_target_angle);
+            yaw_speed_ref = PIDCalculate(&angle_pid, feedback, yaw_target_angle);
         }
-        torque = PIDCalculate(&speed_pid, speed, yaw_speed_ref);
+        torque = PIDCalculate(&speed_pid, feedback_rate, yaw_speed_ref);
 #if GIMBAL_BENCH
-        yaw_angle_err = yaw_target_angle - angle;
-        yaw_speed_err = yaw_speed_ref - speed;
+        yaw_angle_err = yaw_target_angle - feedback;
+        yaw_speed_err = yaw_speed_ref - feedback_rate;
         yaw_pid_torque = torque;
         yaw_debug_ff = YawComp(angle, speed, yaw_speed_ref);
         torque += yaw_debug_ff;
@@ -172,10 +202,11 @@ void GimbalYawControl(void)
 
     if (!isfinite(torque))
     {
-        YawReset(angle);
+        YawReset(feedback);
         return;
     }
     yaw_torque = sign * fminf(max_torque, fmaxf(-max_torque, torque));
+    yaw_target_angle_deg = yaw_target_angle * 57.29577951f;
     DMMotorSetRef(yaw_motor, yaw_torque);
     DMMotorEnable(yaw_motor);
 }

@@ -46,7 +46,7 @@ static int osThreadCreate(osThreadDef_t *d,void *m){
 def run(code, paths=()):
     with tempfile.TemporaryDirectory() as tmp:
         t=Path(tmp)
-        for name in 'controller bsp_can daemon general_def user_lib cmsis_os bsp_log robot_def bsp_dwt chassis_command robot_cmd'.split():
+        for name in 'main controller bsp_can daemon general_def user_lib cmsis_os bsp_log robot_def bsp_dwt chassis_command robot_cmd'.split():
             (t/(name+'.h')).touch()
         (t/'main.c').write_text(stubs+code,encoding='utf8')
         subprocess.run(['gcc','-std=c11','-I.',*['-I'+str(p) for p in (motor,motor/'DMmotor',*paths)],

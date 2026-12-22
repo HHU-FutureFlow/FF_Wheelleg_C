@@ -26,4 +26,7 @@ extern volatile uint8_t yaw_ramp_test;
 extern volatile uint8_t yaw_inertia_test;
 extern volatile float yaw_angle_err;
 extern volatile float yaw_speed_err;
-AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed);
+extern volatile float yaw_wave_value_deg;   // 度数镜像：激励目标，°/s（角度环时 °）
+extern volatile float yaw_actual_speed_deg; // 度数镜像：实际速度，°/s
+extern volatile float yaw_feedback_angle_deg, yaw_feedback_speed_deg; // 所选反馈，°、°/s
+AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float feedback);

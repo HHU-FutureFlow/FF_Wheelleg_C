@@ -327,6 +327,13 @@ uint8_t bmi088_gyro_init(void)
     return BMI088_NO_ERROR;
 }
 
+static uint8_t last_read_valid;
+
+uint8_t BMI088LastReadValid(void)
+{
+    return last_read_valid;
+}
+
 void BMI088_Read(IMU_Data_t *bmi088)
 {
     static uint8_t buf[8] = {0};
@@ -341,7 +348,11 @@ void BMI088_Read(IMU_Data_t *bmi088)
     bmi088_raw_temp = (int16_t)((buf[5]) << 8) | buf[4];
     bmi088->Accel[2] = bmi088_raw_temp * BMI088_ACCEL_SEN * bmi088->AccelScale;
 
+    // SPI 断线的全 0 / 全 FF 不能作为新的重力观测。
+    const uint8_t accel_ok = (buf[0] | buf[1] | buf[2] | buf[3] | buf[4] | buf[5]) != 0 &&
+        (buf[0] & buf[1] & buf[2] & buf[3] & buf[4] & buf[5]) != 0xff;
     BMI088_gyro_read_muli_reg(BMI088_GYRO_CHIP_ID, buf, 8);
+    last_read_valid = accel_ok && buf[0] == BMI088_GYRO_CHIP_ID_VALUE;
     if (buf[0] == BMI088_GYRO_CHIP_ID_VALUE)
     {
         if (caliOffset)

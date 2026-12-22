@@ -3,9 +3,9 @@
 // 台架补偿全部开启，力矩和增益初值为零。单位与符号见手动调参手册。
 extern volatile uint8_t pitch_ff_enable;
 extern volatile uint8_t pitch_ff_accel_enable;
-extern volatile float pitch_ff_g_sin;
-extern volatile float pitch_ff_g_cos;
-extern volatile float pitch_ff_friction;
+extern volatile float pitch_ff_g_sin; // 默认 −0.15 N·m
+extern volatile float pitch_ff_g_cos; // 默认 −0.15 N·m
+extern volatile float pitch_ff_friction; // 默认 0.255 N·m，沿目标速度方向
 extern volatile float pitch_ff_friction_hi;
 extern volatile float pitch_ff_friction_lo;
 extern volatile float pitch_ff_friction_b;
