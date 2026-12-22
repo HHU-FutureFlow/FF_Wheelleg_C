@@ -113,6 +113,13 @@ endif ()
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
 set(BENCH_TARGET "Chassis" CACHE STRING "Gimbal, Chassis or Recovery")
+# 仅共享 IMU 与闭环补偿，不链接台架激励、辨识或 EP 启停入口。
+if(NOT WHEELLEG_DEBUG_MODE OR BENCH_TARGET STREQUAL "Gimbal")
+    target_sources(basic_framework PRIVATE
+        application/debug_mode/yaw_compensation.c
+        application/debug_mode/gimbal_imu_rx.c
+    )
+endif()
 if(WHEELLEG_DEBUG_MODE)
     if(BENCH_TARGET STREQUAL "Recovery")
         target_compile_options(basic_framework PRIVATE -fno-fast-math)
@@ -126,9 +133,7 @@ if(WHEELLEG_DEBUG_MODE)
             application/debug_mode/debug_mode.c
             application/debug_mode/yaw_test.c
             application/debug_mode/gimbal_wave.c
-            application/debug_mode/gimbal_imu_rx.c
             application/debug_mode/yaw_alignment.c
-            application/debug_mode/yaw_compensation.c
             application/debug_mode/yaw_ident.c)
     elseif(BENCH_TARGET STREQUAL "Chassis")
         add_compile_definitions(WHEELLEG_BENCH_TARGET=1)

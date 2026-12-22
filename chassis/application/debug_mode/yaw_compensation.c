@@ -1,34 +1,147 @@
 #include "yaw_compensation.h"
 #include <math.h>
+#include "speed_leso.h"
+#include "target_rate.h"
 
-volatile uint8_t yaw_ff_enable = 1;
-volatile uint8_t yaw_ff_accel_enable = 1;
-volatile float yaw_ff_g_sin = 0.f;
-volatile float yaw_ff_g_cos = 0.f;
-volatile float yaw_ff_friction = 0.33f;      // 台架标定 2026-12-21：恒定摩擦补偿，治 stick-slip 与稳态差
-volatile float yaw_ff_friction_hi = 0.f;
-volatile float yaw_ff_friction_lo = 0.f;
-volatile float yaw_ff_friction_b = 0.f;
-volatile float yaw_ff_kick_torque = 0.05f;   // 2026-12-21 末次台架 0.2→0.05 N·m，减小换向冲击，换件后待复测
-volatile float yaw_ff_kick_decay_tau_s = 0.05f;
-volatile float yaw_ff_velocity = 0.f;
-volatile float yaw_ff_inertia = 0.f;
-volatile float yaw_reverse_torque = 0.f;
-volatile float yaw_reverse_time_s = 0.05f;
-volatile float yaw_brake_gain = 0.f;
-volatile float yaw_brake_extra_max = 0.f;
-volatile float yaw_zero_damping = 0.f;
+YAW_PARAM uint8_t yaw_rate_ff_enable = 1;
+YAW_PARAM float yaw_rate_ff_gain = .39f;
+YAW_PARAM float yaw_rate_ff_lpf_hz = 200.f; // 2026-12-22 8 Hz 跟踪，增益 1→0.39，截止 15→200 Hz
+YAW_PARAM float yaw_rate_ff_max = 5.f;
+volatile float yaw_rate_ff_raw, yaw_rate_ff_filtered, yaw_rate_ff_output;
+
+// 六段匀速数据逐档去均值拟合后等权平均。2026-12-22 EP 快照恢复增益 0.237→0.3，换件后复核相位。
+YAW_PARAM float yaw_angle_ff_gain = .3f;
+YAW_PARAM float yaw_ff_pos_sin = -.2706f, yaw_ff_pos_cos = .0543f;
+YAW_PARAM float yaw_ff_pos_sin2 = -.0585f, yaw_ff_pos_cos2 = -.0058f;
+YAW_PARAM float yaw_ff_neg_sin = .1325f, yaw_ff_neg_cos = -.0126f;
+YAW_PARAM float yaw_ff_neg_sin2 = .0542f, yaw_ff_neg_cos2 = .0431f;
+volatile float yaw_angle_ff_torque;
+YAW_PARAM uint8_t yaw_leso_enable = 1;
+YAW_PARAM float yaw_leso_b0 = 147.f, yaw_leso_wo = 60.f;
+YAW_PARAM float yaw_leso_gain = .62f, yaw_leso_torque_max = .5f; // 2026-12-22 增益 0.561→0.62，带宽 40→60 rad/s
+volatile float yaw_leso_disturbance, yaw_leso_torque;
+
+static SpeedLeso observer;
+static float net_input;
+static uint8_t initialized, last_source;
+
+YAW_PARAM uint8_t yaw_ff_enable = 1;
+YAW_PARAM uint8_t yaw_ff_accel_enable = 1;
+YAW_PARAM float yaw_ff_g_sin = 0.f;
+YAW_PARAM float yaw_ff_g_cos = 0.f;
+YAW_PARAM float yaw_ff_friction = 0.27f; // 2026-12-22 8 Hz 台架，0.40→0.27 N·m
+YAW_PARAM float yaw_ff_friction_hi = 0.f;
+YAW_PARAM float yaw_ff_friction_lo = 0.f;
+YAW_PARAM float yaw_ff_friction_b = 0.f;
+YAW_PARAM float yaw_ff_kick_torque = 0.05f;   // 2026-12-21 末次台架 0.2→0.05 N·m，减小换向冲击，换件后待复测
+YAW_PARAM float yaw_ff_kick_decay_tau_s = 0.05f;
+YAW_PARAM float yaw_ff_velocity = .04f; // 2026-12-22 速度力矩前馈 0.213→0.04
+YAW_PARAM float yaw_ff_inertia = .04f; // 同次验收 0.009→0.04，经验补偿系数，仅在该工况验证
+YAW_PARAM float yaw_reverse_torque = 0.f;
+YAW_PARAM float yaw_reverse_time_s = 0.05f;
+YAW_PARAM float yaw_brake_gain = 0.f;
+YAW_PARAM float yaw_brake_extra_max = 0.f;
+YAW_PARAM float yaw_zero_damping = 0.f;
 volatile float yaw_debug_ff = 0.f;
 
 // 500 Hz，方向记忆跨过零速死区，保证正弦过零也能识别换向。
 static float filtered, reverse_left, kick, kick_left;
 static int direction, previous;
 
+static TargetRate rate_estimator;
+static uint8_t rate_source;
+
+void YawRateFFReset(void)
+{
+    rate_estimator = (TargetRate){0};
+    yaw_rate_ff_raw = yaw_rate_ff_filtered = yaw_rate_ff_output = 0;
+}
+
+float YawRateFFUpdate(float target, uint8_t source)
+{
+    const float gain = yaw_rate_ff_gain;
+    if (yaw_rate_ff_enable != 1 || !(gain >= 0 && gain <= 1))
+    {
+        YawRateFFReset();
+        return 0;
+    }
+    if (source != rate_source)
+    {
+        YawRateFFReset();
+        rate_source = source;
+    }
+    yaw_rate_ff_filtered = TargetRateUpdate(&rate_estimator, target, .002f,
+                                           yaw_rate_ff_lpf_hz, yaw_rate_ff_max);
+    yaw_rate_ff_raw = rate_estimator.raw;
+    yaw_rate_ff_output = gain * yaw_rate_ff_filtered;
+    return yaw_rate_ff_output;
+}
+
+float YawAngleFeedforward(float heading, float ref, uint8_t online)
+{
+    const float gain = yaw_angle_ff_gain;
+    yaw_angle_ff_torque = 0;
+    if (!yaw_ff_enable || !online || !(gain > 0 && gain <= 1) ||
+        !isfinite(heading) || !isfinite(ref) || fabsf(ref) <= .05f)
+        return 0;
+    const float s = sinf(heading), c = cosf(heading);
+    const float s2 = 2.f*s*c, c2 = c*c - s*s;
+    const float value = ref > 0 ?
+        yaw_ff_pos_sin*s + yaw_ff_pos_cos*c + yaw_ff_pos_sin2*s2 + yaw_ff_pos_cos2*c2 :
+        yaw_ff_neg_sin*s + yaw_ff_neg_cos*c + yaw_ff_neg_sin2*s2 + yaw_ff_neg_cos2*c2;
+    if (isfinite(value))
+        yaw_angle_ff_torque = gain * value;
+    return yaw_angle_ff_torque;
+}
+
+void YawLesoReset(void)
+{
+    initialized = 0;
+    net_input = yaw_leso_disturbance = yaw_leso_torque = 0;
+}
+
+float YawLesoUpdate(float speed, uint8_t source, uint8_t online)
+{
+    const float b0 = yaw_leso_b0, wo = yaw_leso_wo;
+    const float gain = yaw_leso_gain, limit = yaw_leso_torque_max;
+    if (!yaw_leso_enable || !online || !isfinite(speed) ||
+        !(b0 > 0 && isfinite(b0) && wo > 0 && isfinite(wo)) ||
+        !(gain >= 0 && gain <= 1 && limit >= 0 && isfinite(limit)))
+    {
+        YawLesoReset();
+        return 0;
+    }
+    if (!initialized || source != last_source)
+    {
+        YawLesoReset();
+        observer = (SpeedLeso){speed, 0};
+        initialized = 1;
+        last_source = source;
+        return 0;
+    }
+    SpeedLesoStep(&observer, speed, net_input, b0, wo, .002f);
+    if (!isfinite(observer.disturbance) || !isfinite(observer.speed))
+    {
+        YawLesoReset();
+        return 0;
+    }
+    yaw_leso_disturbance = observer.disturbance;
+    yaw_leso_torque = fmaxf(-limit, fminf(limit, -gain * observer.disturbance));
+    return yaw_leso_torque;
+}
+
+void YawLesoRecord(float applied, float feedforward)
+{
+    // 以轴正方向记账。净输入保留 PI 和 LESO 输出，扣除已建模的负载。
+    net_input = applied - feedforward;
+}
+
 void YawCompReset(void)
 {
     filtered = reverse_left = kick = kick_left = 0;
     direction = previous = 0;
-    yaw_debug_ff = 0;
+    yaw_debug_ff = yaw_angle_ff_torque = 0;
+    YawLesoReset();
 }
 
 float YawComp(float angle, float speed, float ref)

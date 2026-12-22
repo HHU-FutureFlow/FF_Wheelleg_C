@@ -68,8 +68,13 @@ int main(void){
     near_value(yaw_imu_speed,-1.25f);near_value(yaw_imu_speed_deg,-71.61972f);
     tick+=2;GimbalImuTxSend(-179.25f,1,0);GimbalImuRxUpdate();
     near_value(yaw_imu_angle_deg,180.75f);
+    const float filtered = 1.f - 2.25f * expf(-6.283185307f * 32.f * .002f);
+    near_value(yaw_imu_speed,1.f);near_value(yaw_imu_speed_filtered,filtered);
+    GimbalImuRxUpdate();near_value(yaw_imu_speed_filtered,filtered);
+    yaw_imu_lpf_hz=0;
     tick+=2;GimbalImuTxSend(179,0,0);GimbalImuRxUpdate();
     near_value(yaw_imu_angle_deg,179);
+    near_value(yaw_imu_speed_filtered,0);yaw_imu_lpf_hz=32;
     receive(&sink);sink.rx_len=7;receive(&sink);
     sink.rx_len=8;sink.rx_buff[6]=1;receive(&sink);
     sink.rx_buff[6]=3;sink.rx_buff[1]=0x7f;receive(&sink);
@@ -85,6 +90,13 @@ int main(void){
     tick+=2;sink.rx_buff[6]=sink.rx_buff[7]=0;receive(&sink);
     GimbalImuRxUpdate();assert(gimbal_imu_online && gimbal_imu_seq==0 && gimbal_imu_lost_count==3);
     tick+=20;GimbalImuTxSend(-90,1,30);GimbalImuRxUpdate();
+    assert(gimbal_imu_restarted); // 即使错过超时那拍，也通知控制器重建目标
+    GimbalImuRxUpdate();assert(!gimbal_imu_restarted);
+    GimbalImuCommandBusy(1);
+    GimbalImuTxSend(20,0,0);GimbalImuRxUpdate();
+    assert(gimbal_imu_tx_drops==4 && !gimbal_imu_restarted);
+    GimbalImuCommandBusy(0);
+    near_value(yaw_imu_speed_filtered,1);
     near_value(yaw_imu_angle,-1.5707963f);near_value(yaw_imu_angle_deg,-90);
     assert(gimbal_imu_online);
     yaw_position_valid=1;
@@ -137,12 +149,12 @@ if __name__ == "__main__":
         for header in ("task.h", "FreeRTOS.h"):
             (d / header).touch()
         lib = (root / "chassis/modules/algorithm/user_lib.h").read_text(encoding="utf8")
-        start = lib.index("static inline float WrapPi(")
+        start = lib.index("static inline float LowPassStep(")
         (d / "user_lib.h").write_text("#include <math.h>\n#define PI2 6.283185307f\n" +
-                                      lib[start:lib.index("}", start)+1], encoding="utf8")
+                                      lib[start:lib.index("}", lib.index("static inline float WrapPi("))+1], encoding="utf8")
         (d / "bsp_can.h").write_text(stub, encoding="utf8")
         (d / "main.c").write_text(main, encoding="utf8")
-        subprocess.run(["gcc", "-std=c11", "-Wall", "-Werror", "-I.", "-I"+str(tx), "-I"+str(rx), "-I"+str(rx.parent / "gimbal"),
+        subprocess.run(["gcc", "-std=c11", "-DGIMBAL_BENCH=1", "-Wall", "-Werror", "-I.", "-I"+str(tx), "-I"+str(rx), "-I"+str(rx.parent / "gimbal"),
                         "main.c", tx / "gimbal_imu_tx.c", rx / "gimbal_imu_rx.c", rx / "yaw_alignment.c", "-lm",
                         "-o", "main.exe"], cwd=d, check=True)
         subprocess.run([d / "main.exe"], cwd=d, check=True)

@@ -154,6 +154,8 @@ modules/can_comm/can_comm.c \
 modules/message_center/message_center.c \
 modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
+application/debug_mode/yaw_compensation.c \
+application/debug_mode/gimbal_imu_rx.c \
 application/gimbal/gimbal_yaw.c \
 application/gimbal/yaw_position.c \
 application/gimbal/dm4310_config.c \
@@ -258,6 +260,7 @@ C_INCLUDES =  \
 -IMiddlewares/Third_Party/SEGGER/Config \
 -Iapplication/chassis \
 -Iapplication/shoot \
+-Iapplication/debug_mode \
 -Iapplication/gimbal \
 -Iapplication/cmd \
 -Iapplication \

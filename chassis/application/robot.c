@@ -43,6 +43,7 @@ void RobotInit()
     ChassisInit();
 #ifdef CHASSIS_BOARD
     GimbalYawInit();
+    GimbalImuRxInit();
 #endif
 #ifdef ONE_BOARD
     GimbalInit();

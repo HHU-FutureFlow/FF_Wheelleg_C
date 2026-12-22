@@ -6,8 +6,8 @@ root = Path(__file__).resolve().parents[1]
 variants = {
     "gimbal/build/bench-recovery": "RobotCMDTask",
     "chassis/build/bench-recovery": "ChassisActuatorsInit RecoveryTestUpdate RecoveryStep",
-    "gimbal/build": "RobotCMDTask GimbalPitchInit StartPitchTask",
-    "chassis/build": "ChassisInit ChassisActuatorsInit ChassisTask GimbalYawInit StartYawTask GroundMotion",
+    "gimbal/build": "RobotCMDTask GimbalPitchInit StartPitchTask GimbalImuTxInit GimbalImuTxSend",
+    "chassis/build": "ChassisInit ChassisActuatorsInit ChassisTask GimbalYawInit StartYawTask GroundMotion GimbalImuRxInit GimbalImuRxUpdate",
     "gimbal/build/bench-gimbal": "RobotCMDTask GimbalPitchInit StartPitchTask PitchTestUpdate PitchInertia PitchRamp GimbalImuTxInit GimbalImuTxSend",
     "chassis/build/bench-gimbal": "GimbalYawInit StartYawTask YawTestUpdate YawIdentify GimbalImuRxInit GimbalImuRxUpdate",
     "chassis/build/bench-debug": "ChassisActuatorsInit FrictionTestUpdate",
@@ -17,6 +17,13 @@ for folder, required in variants.items():
     elf = root / folder / "basic_framework.elf"
     syms = {line.split()[-1] for line in subprocess.check_output(
         ["arm-none-eabi-nm", "--defined-only", elf], text=True).splitlines() if line.strip()}
+    if folder in ("chassis/build","gimbal/build"):
+        axis = "yaw" if folder.startswith("chassis") else "pitch"
+        table = subprocess.check_output(["arm-none-eabi-nm","--defined-only",elf],text=True)
+        writable = {v[-1] for l in table.splitlines() if len(v:=l.split())==3 and v[1] in "BD"}
+        for suffix in ("angle_kp","speed_kp","speed_ki","speed_kd","sign","zero_angle",
+                       "torque_max","ff_friction","ff_velocity","ff_inertia"):
+            assert axis+"_"+suffix not in writable, (folder,suffix)
     assert all_symbols & syms == set(required.split()), (folder, (all_symbols & syms) ^ set(required.split()))
     if folder == "chassis/build":
         assert {"RecoveryPath_Start", "RecoveryPath_Advance", "GroundJointCommands", "LQR_calc",
@@ -54,7 +61,16 @@ for folder, required in variants.items():
                         "pitch_imu_angle_deg gimbal_imu_online gimbal_imu_age_ms gimbal_imu_rx_count "
                         "gimbal_imu_lost_count gimbal_imu_seq").split()) <= syms
     if "bench-gimbal" not in folder:
-        assert "PitchImuUpdate" not in syms
+        if folder == "gimbal/build":
+            assert {"PitchImuUpdate","PitchImuPublish","PitchComp","VisionSend"} <= syms
+            assert "PitchFeedforward" not in syms
+        else:
+            assert "PitchImuUpdate" not in syms
+        if folder == "chassis/build":
+            assert {"YawRateFFUpdate","YawComp","YawLesoUpdate","YawAngleFeedforward"} <= syms
+        assert not {"pitch_bench_run","yaw_bench_run","PitchTestUpdate","YawTestUpdate",
+                    "YawIdentify","PitchRamp","PitchInertia","PitchAlignmentUpdate","YawAlignmentUpdate"} & syms
+        assert not {"yaw_angle_source", "yaw_speed_source", "pitch_angle_source", "pitch_speed_source"} & syms
         assert "WaveNext" not in syms and not any("_wave_enable" in s for s in syms)
         assert not any(s.endswith(("_pid_enable", "_ramp_test", "_speed_test", "_inertia_test",
                                    "_sine_test", "_step_test")) for s in syms)

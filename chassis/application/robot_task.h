@@ -27,6 +27,7 @@
 
 #if defined(CHASSIS_BOARD) && (!WHEELLEG_DEBUG_MODE || GIMBAL_BENCH)
 #include "gimbal_yaw.h"
+#include "gimbal_imu_rx.h"
 static void StartYawTask(void const *argument)
 {
     (void)argument;
@@ -36,6 +37,7 @@ static void StartYawTask(void const *argument)
 #if GIMBAL_BENCH
         DebugModeTask();
 #else
+        GimbalImuRxUpdate();
         GimbalYawControl();
 #endif
         vTaskDelayUntil(&wake, pdMS_TO_TICKS(2));

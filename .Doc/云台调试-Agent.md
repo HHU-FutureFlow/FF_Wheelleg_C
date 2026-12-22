@@ -33,7 +33,7 @@ python -B tests/test_firmware_layout.py
 
 - 枚举及开关为 uint8_t，sign 为 int8_t，连续参数为 float。前缀为 pitch_ 或 yaw_。参考人工版字典。先读取两轴完整配置快照，保存板号、ELF 哈希和时间。不要写入观测变量或 PID 内部缓存。
 - 先确认谁在写哪个参数，避免与用户并发覆盖。参数逐个读回验证，浮点数按单精度容差比较。多变量写入不具原子性，切模式在本轴 bench_run=0 时做。只在用户授权的台架范围内进行在线调参。
-- 台架独立使用 yaw_bench_run / pitch_bench_run。SW0、遥控掉线、IMU 超时和 EP 断开都不会代替撤力。关闭波形后 Yaw 可能位置保持，Pitch 可能跟随摇杆。确认急停断电手段。正式版仍使用遥控门控。
+- 台架独立使用 yaw_bench_run / pitch_bench_run。SW0、遥控掉线、IMU 超时和 EP 断开都不会代替撤力。关闭波形后 Yaw 可能位置保持，Pitch 可能跟随摇杆。确认急停断电手段。正式版 SW0 使能时回正，SW3 控制右杆输入，不含台架启停变量。
 - 先确认两轴 ramp_test、inertia_test、wave_enable 均为 0，test_conflict 为 0。辨识是直接力矩模式，常规自动调参不调用。旧 pid_enable、speed_test、step_test、sine_test 不存在。先写目标环、类型、幅值、周期、相位、偏置和占空比，最后写 wave_enable=1。经授权写本轴 bench_run=1 并读回后观察 wave_running 和反馈。若位置不符、失联、出现自激、长期饱和或制动，立即撤力并通知操作者，写入不可用时物理断电，确认撤力后再排查。
 - 速度环 wave_loop=0，角度环为 1。wave_type 依次为 0 正弦、1 方波、2 往复斜坡。仅修改周期会保留相位。切换环路或波形类型会重启和重新取中心。切环必须重新核对 offset 的单位。Pitch 从水平初试速度可选 ±0.2 rad/s、周期 2 s、占空比 0.5、相位和偏置 0。先根据当前角度、行程和制动距离核算位移。Pitch 上电撤力且波形关闭，预设 1 s 角度正弦、振幅 0.15 rad，速度模式振幅 0.3 rad/s。
 - 前馈总开关及加速度开关初始均 1，Yaw 摩擦和起步为 0.33、0.05 N·m，外环 Kp=12 来自编码器测试。曾有同步带松脱及到位振荡，换件和切换 IMU 后需复测，Pitch 摩擦 0.255 N·m，重力两项均为 −0.15 N·m。先核对实际参数。Pitch 制动模型用 brake_inertia 和 brake_load，勿当成前馈项清零。Yaw 正式与台架均使用连续多圈角。标准 DM4310 的 MIT 标尺预设 12.5 / 30 / 10，双轴电机内部寄存器仍待实读。峰值上限不能用作持续激励目标。
@@ -90,6 +90,8 @@ yaw_speed_ref yaw_actual_speed yaw_pid_torque yaw_debug_ff yaw_torque yaw_actual
 
 ## 本机 Pitch 台架标定
 
-本机云台板相对底盘绕 Z 旋转 90°。物理上仰时 INS.Roll、INS.Gyro[1] 和电机原始角均减小。勿套用步兵 INS.Pitch / Gyro[0]。云台板 0x315 的第三项与本地标定同源。保持 pitch_bench_run=0，先按[手动版第 3 节](云台调试手册.md)核对 pitch_encoder_raw_rad、pitch_imu_raw_deg、pitch_imu_raw_speed 和两路在线位。台架初值为机械水平 −2.682 rad、上下限 +0.62520 / −0.56119 rad，IMU 零点暂定 0°，两个方向均 −1。仅适用于当前装配。正式版保持旧配置。2026-12-22 台架角度 PID 为 10/0/0，限速 2 rad/s，速度 PID 为 0.5/0.021/0.0021，积分限幅 2 N·m，微分低通 1 ms。
+本机云台板相对底盘绕 Z 旋转 90°。物理上仰时 INS.Roll、INS.Gyro[1] 和电机原始角均减小。勿套用步兵 INS.Pitch / Gyro[0]。云台板 0x315 的第三项与本地标定同源。保持 pitch_bench_run=0，先按[手动版第 3 节](云台调试手册.md)核对 pitch_encoder_raw_rad、pitch_imu_raw_deg、pitch_imu_raw_speed 和两路在线位。台架初值为机械水平 −2.682 rad、上下限 +0.62520 / −0.56119 rad，IMU 零点暂定 0°，两个方向均 −1。仅适用于当前装配。正式版同步该标定和双环参数，限矩 2 N·m。2026-12-22 台架角度 PID 为 10/0/0，限速 2 rad/s，速度 PID 为 0.5/0.021/0.0021，积分限幅 2 N·m，微分低通 1 ms。
 
 pitch_angle_source 和 pitch_speed_source 默认 1，0 选择编码器。失效或运行中改源时检查 pitch_bench_run 是否清零，勿自动恢复。以 pitch_target_angle_deg、pitch_feedback_angle_deg 和 pitch_angle_err_deg 验收，内环画 pitch_speed_ref_deg、pitch_feedback_speed_deg。另存电机机械角、制动状态、原始传感器信号、PID 及最终力矩。pitch_debug_torque 是电机方向，pitch_actual_torque 是上仰为正的轴方向。注意符号再比较。速度直通不具备角度保持，辨识给直接力矩。校准后先验证出力方向，再评价动态稳定性。
+
+- 2026-12-23 Codex 区分正式双板和台架操作入口。

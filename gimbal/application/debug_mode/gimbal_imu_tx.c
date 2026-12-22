@@ -9,6 +9,13 @@
 volatile uint32_t gimbal_imu_tx_drops;
 static CANInstance *link_imu;
 static uint16_t seq;
+static volatile uint8_t command_busy;
+
+// 0x312 分包发送者独占邮箱选择，INS 可抢占计算但不抢占 HAL 写邮箱。
+void GimbalImuCommandBusy(uint8_t busy)
+{
+    command_busy = busy;
+}
 
 static void PutWord(uint8_t *p, uint16_t v)
 {
@@ -41,7 +48,7 @@ void GimbalImuTxSend(float yaw_deg, float gyro_z_rad_s, float pitch_deg)
 
     // 与 0x312 共用 CAN1，邮箱忙时直接丢弃，不排队等待。
     taskENTER_CRITICAL();
-    const uint8_t sent = HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) &&
+    const uint8_t sent = !command_busy && HAL_CAN_GetTxMailboxesFreeLevel(&hcan1) &&
                          CANTransmit(link_imu, 0.0f);
     taskEXIT_CRITICAL();
     if (!sent)

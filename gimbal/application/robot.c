@@ -39,6 +39,7 @@ void RobotInit()
     RobotCMDInit();
 #ifdef GIMBAL_BOARD
     GimbalPitchInit();
+    GimbalImuTxInit();
 #endif
     // ShootInit();
 #endif

@@ -83,6 +83,7 @@ file(GLOB_RECURSE SOURCES
 )
 
 list(FILTER SOURCES EXCLUDE REGEX "/application/debug_mode/")
+list(FILTER SOURCES EXCLUDE REGEX "/application/gimbal/pitch_feedforward[.]c$")
 
 # 汇编文件路径
 # ENABLE_LANGUAGE(ASM)
@@ -113,6 +114,14 @@ endif ()
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
 set(BENCH_TARGET "Gimbal" CACHE STRING "Gimbal, Chassis or Recovery")
+# 仅共享 IMU 与闭环补偿，不链接台架激励、辨识或 EP 启停入口。
+if(NOT WHEELLEG_DEBUG_MODE OR BENCH_TARGET STREQUAL "Gimbal")
+    target_sources(basic_framework PRIVATE
+        application/debug_mode/pitch_compensation.c
+        application/debug_mode/pitch_imu.c
+        application/debug_mode/gimbal_imu_tx.c
+    )
+endif()
 if(WHEELLEG_DEBUG_MODE)
     if(BENCH_TARGET STREQUAL "Recovery")
         add_compile_definitions(RECOVERY_BENCH=1 WHEELLEG_BENCH_TARGET=3)
@@ -121,11 +130,8 @@ if(WHEELLEG_DEBUG_MODE)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
             application/debug_mode/pitch_test.c
-            application/debug_mode/pitch_imu.c
             application/debug_mode/pitch_alignment.c
             application/debug_mode/gimbal_wave.c
-            application/debug_mode/gimbal_imu_tx.c
-            application/debug_mode/pitch_compensation.c
             application/debug_mode/pitch_ident.c)
     else()
         message(FATAL_ERROR "Unsupported bench target for this board")

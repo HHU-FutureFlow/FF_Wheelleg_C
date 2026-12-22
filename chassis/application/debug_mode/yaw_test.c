@@ -6,10 +6,10 @@
 
 volatile uint8_t yaw_wave_enable = 0;
 volatile uint8_t yaw_wave_type = 0;
-volatile uint8_t yaw_wave_loop = 0;
-volatile float yaw_wave_angle_amp = 0.15f;
-volatile float yaw_wave_speed_amp = 0.8f;
-volatile float yaw_wave_period = 3.0f;
+volatile uint8_t yaw_wave_loop = 1;
+volatile float yaw_wave_angle_amp = 0.10f; // 2026-12-22 角度正弦由 4 Hz、±0.05 rad 调至 8 Hz、±0.10 rad
+volatile float yaw_wave_speed_amp = 0.5f;
+volatile float yaw_wave_period = 0.125f;
 volatile float yaw_wave_duty = 0.5f;
 volatile float yaw_wave_phase = 0.f;
 volatile float yaw_wave_offset = 0.f;
@@ -20,15 +20,17 @@ volatile float yaw_actual_torque = 0.f;
 volatile float yaw_actual_speed = 0.f;
 volatile float yaw_pid_torque = 0.f;
 volatile float yaw_angle_i_max = 20.94f;
-volatile float yaw_speed_i_max = 1.f; // 台架标定 2026-12-21：从 7 收紧，防死区积分积出大慢波
+volatile float yaw_speed_i_max = 1.f;
 volatile float yaw_angle_d_tau = 0.f;
 volatile float yaw_speed_d_tau = 0.f;
 volatile uint8_t yaw_ramp_test = 0;
 volatile uint8_t yaw_inertia_test = 0;
 volatile float yaw_angle_err = 0.f;
+volatile float yaw_angle_err_deg = 0.f;
 volatile float yaw_speed_err = 0.f;
 // 度数镜像，仅供 EP 显示，速度环链路不消费。
 volatile float yaw_wave_value_deg = 0.f;    // 激励目标，°/s（角度环时 °）
+volatile float yaw_speed_ref_deg = 0.f;     // 速度环最终目标，°/s
 volatile float yaw_actual_speed_deg = 0.f;  // 实际速度，°/s
 
 volatile float yaw_feedback_angle_deg, yaw_feedback_speed_deg; // 所选反馈，°、°/s

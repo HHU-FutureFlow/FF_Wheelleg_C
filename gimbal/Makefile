@@ -154,9 +154,11 @@ modules/can_comm/can_comm.c \
 modules/message_center/message_center.c \
 modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
+application/debug_mode/pitch_compensation.c \
+application/debug_mode/pitch_imu.c \
+application/debug_mode/gimbal_imu_tx.c \
 application/gimbal/gimbal_pitch.c \
 application/gimbal/pitch_filter.c \
-application/gimbal/pitch_feedforward.c \
 application/gimbal/dm4310_config.c \
 application/gimbal/gimbal.c \
 application/chassis/chassis.c \
@@ -256,6 +258,7 @@ C_INCLUDES =  \
 -IMiddlewares/Third_Party/SEGGER/Config \
 -Iapplication/chassis \
 -Iapplication/shoot \
+-Iapplication/debug_mode \
 -Iapplication/gimbal \
 -Iapplication/cmd \
 -Iapplication \

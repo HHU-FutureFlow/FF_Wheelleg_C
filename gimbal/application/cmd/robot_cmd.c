@@ -24,6 +24,9 @@
 /* cmd应用包含的模块实例指针和交互信息存储*/
 #ifdef GIMBAL_BOARD // 对双板的兼容,条件编译
 #include "can_comm.h"
+#if !RECOVERY_BENCH
+#include "gimbal_imu_tx.h"
+#endif
 static CANCommInstance *cmd_can_comm; // 双板通信
 #endif
 #ifdef ONE_BOARD
@@ -38,7 +41,6 @@ static Chassis_Upload_Data_s chassis_fetch_data; // 从底盘应用接收的反�
 static RC_ctrl_t *rc_data;              // 遥控器数据,初始化时返回
 #endif
 static Vision_Recv_s *vision_recv_data; // 视觉接收数据指针,初始化时返回
-static Vision_Send_s vision_send_data;  // 视觉发送数据
 
 static Publisher_t *gimbal_cmd_pub;            // 云台控制消息发布者
 static Subscriber_t *gimbal_feed_sub;          // 云台反馈信息订阅者
@@ -261,7 +263,7 @@ static void RemoteStopSwitch(const RC_ctrl_t *input, uint8_t online)
     }
 }
 
-// SBUS ±660，云台初始满杆 1 rad/s。独立于 SW3 行驶开关。
+// SBUS ±660，云台初始满杆 1 rad/s。SW0 管出力，SW3 只开放右杆改目标。
 static float GimbalStickRate(int16_t stick)
 {
     if (stick > 660) stick = 660;
@@ -275,10 +277,13 @@ static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
 {
     static uint8_t leg_gear_armed;
     const uint8_t ready = online && !rc_stopped && !mouse_key_stopped;
+    const uint8_t drive = ready && switch_is_down(input->rc.switch_left);
 #if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_SBUS
-    chassis_cmd_send.yaw_speed_ref = ready ? GimbalStickRate(input->rc.rocker_r_) : 0;
+    // EP 台架的遥控对照保留原有输入条件；正式版 SW3 关闭时保持目标。
+    const uint8_t steer = GIMBAL_BENCH ? ready : drive;
+    chassis_cmd_send.yaw_speed_ref = steer ? GimbalStickRate(input->rc.rocker_r_) : 0;
     chassis_cmd_send.yaw_enable = ready;
-    gimbal_cmd_send.pitch = ready ? GimbalStickRate(input->rc.rocker_r1) : 0;
+    gimbal_cmd_send.pitch = steer ? GimbalStickRate(input->rc.rocker_r1) : 0;
     gimbal_cmd_send.gimbal_mode = ready ? GIMBAL_FREE_MODE : GIMBAL_ZERO_FORCE;
 #endif
     /* SW2 上电先经过中挡才接管腿长，掉线、急停时撤销许可。 */
@@ -295,7 +300,6 @@ static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
             chassis_cmd_send.leg_length_target = 0.35f;
     }
 
-    const uint8_t drive = ready && switch_is_down(input->rc.switch_left);
     if (drive)
         RemoteControlSet(input);
     else
@@ -484,6 +488,7 @@ static void ChassisControlSet(void)
 /* 机器人核心控制任务,200Hz频率运行(必须高于视觉发送频率) */
 static volatile float pitch_rate;
 static volatile uint8_t pitch_allowed;
+static volatile uint8_t pitch_sw0_stopped = 1;
 void RobotCMDTask()
 {
 #if RECOVERY_BENCH
@@ -518,8 +523,14 @@ void RobotCMDTask()
     CalcOffsetAngle();
     ChassisControlSet();
     // 500 Hz Pitch 只读取已完成的快照，避免读到每拍初始化时的零力状态。
+    const uint32_t pitch_mask = __get_PRIMASK();
+    __disable_irq();
+#if WHEELLEG_REMOTE_HAS_RC
+    pitch_sw0_stopped = rc_stopped;
+#endif
     pitch_rate = gimbal_cmd_send.pitch;
     pitch_allowed = gimbal_cmd_send.gimbal_mode == GIMBAL_FREE_MODE;
+    __set_PRIMASK(pitch_mask);
 
     // 设置视觉发送数据,还需增加加速度和角速度数据
     // VisionSetFlag(chassis_fetch_data.enemy_color,,chassis_fetch_data.bullet_speed)
@@ -529,7 +540,13 @@ void RobotCMDTask()
     PubPushMessage(chassis_cmd_pub, (void *)&chassis_cmd_send);
 #endif // ONE_BOARD
 #ifdef GIMBAL_BOARD
+#if !RECOVERY_BENCH
+    GimbalImuCommandBusy(1);
+#endif
     CANCommSend(cmd_can_comm, (void *)&chassis_cmd_send);
+#if !RECOVERY_BENCH
+    GimbalImuCommandBusy(0);
+#endif
 #endif // GIMBAL_BOARD
     PubPushMessage(shoot_cmd_pub, (void *)&shoot_cmd_send);
     PubPushMessage(gimbal_cmd_pub, (void *)&gimbal_cmd_send);
@@ -543,4 +560,11 @@ int RobotCMDPitchPermitted(void)
 float RobotCMDPitchRate(void)
 {
     return pitch_rate;
+}
+
+
+// SW0 上拨才安排下一次回正，通信失效不冒充拨杆动作。
+int RobotCMDPitchStopped(void)
+{
+    return pitch_sw0_stopped;
 }

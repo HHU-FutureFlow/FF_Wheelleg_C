@@ -16,6 +16,7 @@ void RobotCMDTask();
 
 // 仅在线遥控且已解除停机时允许 Pitch 出力。
 int RobotCMDPitchPermitted(void);
+int RobotCMDPitchStopped(void); // SW0 停放状态，区别于临时掉线
 float RobotCMDPitchRate(void); // 上仰为正，rad/s
 
 #endif // !ROBOT_CMD_H

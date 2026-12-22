@@ -7,13 +7,15 @@ _Static_assert(sizeof(Chassis_Ctrl_Cmd_s) <= CAN_COMM_MAX_BUFFSIZE, "CANComm com
 static CANCommInstance *chassis_cmd_can;
 static volatile float yaw_rate;
 static volatile uint8_t yaw_permitted;
+static volatile uint8_t yaw_park;
 
 // 仅接收任务消费 CANComm 快照，独立控制任务读取本地副本。
-uint8_t ChassisYawCommand(float *rate)
+uint8_t ChassisYawCommand(float *rate, uint8_t *park)
 {
     const uint32_t mask = __get_PRIMASK();
     __disable_irq();
     *rate = yaw_rate;
+    *park = yaw_park;
     uint8_t allowed = yaw_permitted && CANCommIsOnline(chassis_cmd_can);
     __set_PRIMASK(mask);
     return allowed;
@@ -63,6 +65,8 @@ uint8_t ChassisCommandReceive(Chassis_Ctrl_Cmd_s *cmd)
                                    .jump_command = CHASSIS_JUMP_CANCEL};
     const uint32_t saved = __get_PRIMASK();
     __disable_irq();
+    // 只有明确的停放帧才重新安排回正。CAN 超时后从当前姿态恢复。
+    yaw_park = received && cmd->park_command == CHASSIS_PARK_REQUEST;
     yaw_rate = cmd->yaw_speed_ref;
     yaw_permitted = received && cmd->yaw_enable == 1u && yaw_rate >= -1 && yaw_rate <= 1;
     __set_PRIMASK(saved);
