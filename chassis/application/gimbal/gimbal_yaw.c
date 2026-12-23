@@ -39,7 +39,7 @@ static uint8_t active;
 
 /* ===== 新控制器（LQR + ESO + bias）参数：全是 volatile 全局，EP 可在线改 ===== */
 volatile float yaw_J = 0.005f;            // 转动惯量，kg·m^2（2026-12-23 台架整定）
-volatile float yaw_B = 0.0f;              // 等效粘性阻尼，N·m·s/rad（待测）
+volatile float yaw_B = 1.1f;              // 等效粘性阻尼，N·m·s/rad（2026-12-23 台架估：正弦+速度方波）
 volatile float yaw_tau_c = 0.0f;          // 库仑摩擦幅值，N·m（ESO 开启时不叠加）
 volatile float yaw_omega_s = 0.05f;       // 库仑摩擦平滑速度，rad/s
 volatile float yaw_k_theta = 8.0f;        // 角度误差增益，N·m/rad（2026-12-23 台架整定）
@@ -60,8 +60,10 @@ static YawCtrlState_t yaw_ctrl_state; // 三个模块的运行状态
 static YawCtrlConfig_t yaw_ctrl_cfg;  // 三个模块的配置（每拍从上面 volatile 拷）
 
 #if GIMBAL_BENCH
-static float ref_prev_theta;        // 上一拍参考角（角度波形数值微分用），rad
-static uint8_t ref_prev_valid;      // 0=还没上一拍
+static float ref_prev_theta;         // 上一拍参考角（角度波形数值微分用），rad
+static float ref_prev_omega;         // 上一拍参考角速度（算参考角加速度用），rad/s
+static uint8_t ref_prev_valid;       // 0=还没上一拍
+static uint8_t ref_prev_omega_valid; // 0=还没上一拍参考角速度
 static GimbalTestMode_e last_test_mode; // 上一次测试模式（切模式时清微分状态）
 #endif
 
@@ -101,6 +103,7 @@ static void YawReset(float angle)
     YawCompReset();
     yaw_pid_torque = yaw_angle_err = yaw_speed_err = 0;
     ref_prev_valid = 0; // 数值微分历史清掉
+    ref_prev_omega_valid = 0;
 #endif
 }
 
@@ -156,6 +159,7 @@ void GimbalYawControl(void)
     {
         last_test_mode = test.mode;
         ref_prev_valid = 0;
+        ref_prev_omega_valid = 0;
     }
     if (test.mode == TEST_RAMP || test.mode == TEST_INERTIA)
     {
@@ -184,8 +188,12 @@ void GimbalYawControl(void)
                 theta_ref = yaw_target_angle;
                 /* 角度目标的数值微分当参考角速度（2 ms 一拍） */
                 omega_ref = ref_prev_valid ? (theta_ref - ref_prev_theta) / 0.002f : 0.0f;
+                /* 再差分一次 = 参考角加速度，给 LQR 的惯量前馈 J·alpha_ref 用 */
+                alpha_ref = ref_prev_omega_valid ? (omega_ref - ref_prev_omega) / 0.002f : 0.0f;
                 ref_prev_theta = theta_ref;
+                ref_prev_omega = omega_ref;
                 ref_prev_valid = 1;
+                ref_prev_omega_valid = 1;
             }
             else
 #endif
@@ -208,7 +216,7 @@ void GimbalYawControl(void)
         yaw_ctrl_cfg.lqr.theta_deadband = yaw_theta_deadband;
         yaw_ctrl_cfg.eso.w0 = yaw_eso_w0;
         yaw_ctrl_cfg.eso.J = yaw_J;
-        yaw_ctrl_cfg.eso.B = yaw_B;
+        yaw_ctrl_cfg.eso.B = 0.0f; // ESO 模型不带 B：β 按无阻尼配，塞 B/J=220 会出 1.8 s 慢极点；B 归 LQR 前馈
         yaw_ctrl_cfg.bias.ki = yaw_bias_ki;
         yaw_ctrl_cfg.bias.limit = yaw_bias_limit;
         yaw_ctrl_cfg.bias.tau_meas_alpha = yaw_bias_alpha;

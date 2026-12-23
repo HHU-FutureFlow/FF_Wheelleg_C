@@ -45,13 +45,15 @@ float YawCtrl_Calc(YawCtrlState_t *s, const YawCtrlConfig_t *c,
         return 0.0f;
     }
 
-    /* 1. ESO 先更新：输入 u 是上一拍真正发出去的力矩 */
-    YawEso_Update(&s->eso, &c->eso, theta, s->tau_prev, dt);
-
-    /* 2. LQR 力矩：前馈 + P + D + 可选 I */
+    /* 1. LQR 力矩：前馈 + P + D + 可选 I（先算，前馈要喂给 ESO） */
     const float tau_lqr = YawLqr_Calc(&s->lqr, &c->lqr, theta, omega,
                                       theta_ref, omega_ref, alpha_ref,
                                       dt, &o.lqr);
+
+    /* 2. ESO 更新：u 用上一拍真正发出去的力矩 − 前馈（u_prev − tau_ff）
+     * 前馈已按模型直接补了，ESO 只估没建模的残余（弹簧、摩擦、偏置），
+     * 不给它重复估、也就不会被它抵消。 */
+    YawEso_Update(&s->eso, &c->eso, theta, s->tau_prev - o.lqr.tau_ff, dt);
 
     /* 3. ESO 补偿：τ_eso = −k_eso·J·z3 */
     float tau_eso = YawEso_CompTorque(&s->eso, c->lqr.J, c->k_eso);
