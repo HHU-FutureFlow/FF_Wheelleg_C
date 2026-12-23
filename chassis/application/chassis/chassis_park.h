@@ -4,13 +4,14 @@
 #include "robot_def.h"
 
 #define CHASSIS_PARK_ARRIVAL_M  0.01f /* m，收腿实测容差，待实车验证 */
-#define CHASSIS_PARK_TIMEOUT_MS 3000u /* 0.35→0.13 m 默认约 1.1 s，含驻留和跟踪余量 */
+#define CHASSIS_PARK_TIMEOUT_MS 3000u /* 仅平衡降腿阶段，原有超时 */
 
 typedef enum
 {
     CHASSIS_PARK_IDLE = 0,
     CHASSIS_PARK_RETRACTING,
-    CHASSIS_PARK_STOPPED
+    CHASSIS_PARK_STOPPED,
+    CHASSIS_PARK_RELEASING /* 导轮支撑，轮零力，目标伸至 380 mm */
 } ChassisParkState_e;
 
 typedef enum
@@ -32,6 +33,7 @@ typedef struct
     uint32_t now_ms;
     float length[2]; /* 左、右实测，m */
     uint8_t can_balance;
+    uint8_t wheels_air; /* 低位主轮卸载允许切出平衡 */
     uint8_t feedback_ready;
 } ChassisParkInput_s;
 

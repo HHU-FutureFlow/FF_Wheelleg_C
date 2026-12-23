@@ -83,6 +83,7 @@ file(GLOB_RECURSE SOURCES
 )
 
 list(FILTER SOURCES EXCLUDE REGEX "/application/debug_mode/")
+list(FILTER SOURCES EXCLUDE REGEX "/application/gimbal/pitch_feedforward[.]c$")
 
 # 汇编文件路径
 # ENABLE_LANGUAGE(ASM)
@@ -112,15 +113,26 @@ endif ()
 # Keep the CMake target name extension-free so IDE analyzers do not append ".elf" twice.
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
-set(BENCH_TARGET "Gimbal" CACHE STRING "Gimbal or Chassis")
+set(BENCH_TARGET "Gimbal" CACHE STRING "Gimbal, Chassis or Recovery")
+# 仅共享 IMU 与闭环补偿，不链接台架激励、辨识或 EP 启停入口。
+if(NOT WHEELLEG_DEBUG_MODE OR BENCH_TARGET STREQUAL "Gimbal")
+    target_sources(basic_framework PRIVATE
+        application/debug_mode/pitch_compensation.c
+        application/debug_mode/pitch_imu.c
+        application/debug_mode/gimbal_imu_tx.c
+    )
+endif()
 if(WHEELLEG_DEBUG_MODE)
-    if(BENCH_TARGET STREQUAL "Gimbal")
+    if(BENCH_TARGET STREQUAL "Recovery")
+        add_compile_definitions(RECOVERY_BENCH=1 WHEELLEG_BENCH_TARGET=3)
+    elseif(BENCH_TARGET STREQUAL "Gimbal")
         add_compile_definitions(WHEELLEG_BENCH_TARGET=2)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
             application/debug_mode/pitch_test.c
+            application/debug_mode/vision_target_tx.c
+            application/debug_mode/pitch_alignment.c
             application/debug_mode/gimbal_wave.c
-            application/debug_mode/pitch_compensation.c
             application/debug_mode/pitch_ident.c)
     else()
         message(FATAL_ERROR "Unsupported bench target for this board")

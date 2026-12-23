@@ -30,13 +30,16 @@ void RobotInit()
     
     BSPInit();
 
-#if WHEELLEG_DEBUG_MODE
+#if RECOVERY_BENCH
+    RobotCMDInit();
+#elif WHEELLEG_DEBUG_MODE
     DebugModeInit();
 #else
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDInit();
 #ifdef GIMBAL_BOARD
     GimbalPitchInit();
+    GimbalImuTxInit();
 #endif
     // ShootInit();
 #endif

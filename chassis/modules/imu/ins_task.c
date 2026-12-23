@@ -93,7 +93,7 @@ attitude_t *INS_Init(void)
     IMU_Param.scale[Z] = 1;
     IMU_Param.Yaw = 0;
     IMU_Param.Pitch = 0;
-    IMU_Param.Roll = 0;
+    IMU_Param.Roll = -4.5f; /* 度，2026-12-22 在线校正后静置横滚均值约 -0.014 度 */
     IMU_Param.flag = 1;
 
     float init_quaternion[4] = {0};

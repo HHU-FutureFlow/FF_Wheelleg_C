@@ -28,6 +28,10 @@ static void DMMotorDecode(CANInstance *motor_can)
     DMMotorInstance *motor = (DMMotorInstance *)motor_can->id;
     DM_Motor_Measure_s *measure = &(motor->measure); // 将can实例中保存的id转换成电机实例的指针
 
+#if RECOVERY_BENCH
+    // 收腿台架同时检查在线和达妙反馈高四位，故障帧也会刷新在线计数。
+    measure->state = rxbuff[0] >> 4;
+#endif
     DaemonReload(motor->motor_daemon);
 
     tmp = (uint16_t)((rxbuff[1] << 8) | rxbuff[2]);

@@ -2,7 +2,15 @@
 #define _LESO_TABLES_H
 
 /* 由 lqr_v2/leso14_calc.py 生成, 实现在 leso_tables.c。
- * 带下标与 lqr_k_band 一致: 0=l0.15 .. 5=l0.40 */
+ * 带下标与 lqr_k_band 一致: 0=100 mm，1=125 mm，2..7=150..400 mm */
+
+/* 低位两档为 14.8 kg，原六档保留。 */
+extern const float leso_Ae_l010[14][14];
+extern const float leso_Be_l010[14][4];
+extern const float leso_L_l010[14][10];
+extern const float leso_Ae_l0125[14][14];
+extern const float leso_Be_l0125[14][4];
+extern const float leso_L_l0125[14][10];
 
 extern const float leso_Ae_l015[14][14];
 extern const float leso_Be_l015[14][4];

@@ -1,23 +1,24 @@
 #include "pitch_compensation.h"
 #include <math.h>
 
-volatile uint8_t pitch_ff_enable = 1;
-volatile uint8_t pitch_ff_accel_enable = 1;
-volatile float pitch_ff_g_sin = 0.f;
-volatile float pitch_ff_g_cos = 0.f;
-volatile float pitch_ff_friction = 0.f;
-volatile float pitch_ff_friction_hi = 0.f;
-volatile float pitch_ff_friction_lo = 0.f;
-volatile float pitch_ff_friction_b = 0.f;
-volatile float pitch_ff_kick_torque = 0.f;
-volatile float pitch_ff_kick_decay_tau_s = 0.05f;
-volatile float pitch_ff_velocity = 0.f;
-volatile float pitch_ff_inertia = 0.f;
-volatile float pitch_reverse_torque = 0.f;
-volatile float pitch_reverse_time_s = 0.05f;
-volatile float pitch_brake_gain = 0.f;
-volatile float pitch_brake_extra_max = 0.f;
-volatile float pitch_zero_damping = 0.f;
+PITCH_PARAM uint8_t pitch_ff_enable = 1;
+PITCH_PARAM uint8_t pitch_ff_accel_enable = 1;
+// 2026-12-22 台架实测值，角度以上仰为正，输出方向由 GimbalPitchControl 统一转换。
+PITCH_PARAM float pitch_ff_g_sin = -0.15f;
+PITCH_PARAM float pitch_ff_g_cos = -0.15f;
+PITCH_PARAM float pitch_ff_friction = 0.255f;
+PITCH_PARAM float pitch_ff_friction_hi = 0.f;
+PITCH_PARAM float pitch_ff_friction_lo = 0.f;
+PITCH_PARAM float pitch_ff_friction_b = 0.f;
+PITCH_PARAM float pitch_ff_kick_torque = 0.f;
+PITCH_PARAM float pitch_ff_kick_decay_tau_s = 0.05f;
+PITCH_PARAM float pitch_ff_velocity = 0.f;
+PITCH_PARAM float pitch_ff_inertia = 0.f;
+PITCH_PARAM float pitch_reverse_torque = 0.f;
+PITCH_PARAM float pitch_reverse_time_s = 0.05f;
+PITCH_PARAM float pitch_brake_gain = 0.f;
+PITCH_PARAM float pitch_brake_extra_max = 0.f;
+PITCH_PARAM float pitch_zero_damping = 0.f;
 volatile float pitch_debug_ff = 0.f;
 
 // 500 Hz，方向记忆跨过零速死区，保证正弦过零也能识别换向。

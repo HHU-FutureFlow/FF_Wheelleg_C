@@ -25,8 +25,15 @@
 #include "chassis.h"
 #endif
 
-#if defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD) && !RECOVERY_BENCH
 #include "gimbal_pitch.h"
+#include "gimbal_imu_tx.h"
+#include "pitch_imu.h"
+#if GIMBAL_BENCH
+#include "sp_protocol.h"
+#include "QuaternionEKF.h"
+#include "vision_target_tx.h"
+#endif
 
 // 速度滤波、陷波与前馈均按 2 ms 设计。
 static void StartPitchTask(void const *argument)
@@ -65,13 +72,13 @@ void StartCHASSISTASK(void const *argument);
  */
 void OSTaskInit()
 {
-#if !WHEELLEG_DEBUG_MODE
-    osThreadDef(instask, StartINSTASK, osPriorityAboveNormal, 0, 1024);
-    insTaskHandle = osThreadCreate(osThread(instask), NULL); // 由于是阻塞读取传感器,为姿态解算设置较高优先级,确保以1khz的频率执行
-    // // 后续修改为读取传感器数据准备好的中断处理,
+#if !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH
+    // BMI088 校准和失败重试会忙等。期间让遥控、0x312 和电机任务先运行。
+    osThreadDef(instask, StartINSTASK, osPriorityBelowNormal, 0, 1024);
+    insTaskHandle = osThreadCreate(osThread(instask), NULL);
 
 #endif
-#if !GIMBAL_BENCH
+#if !GIMBAL_BENCH && !RECOVERY_BENCH
     osThreadDef(motortask, StartMOTORTASK, osPriorityNormal, 0, 256);
     motorTaskHandle = osThreadCreate(osThread(motortask), NULL);
 #endif
@@ -79,7 +86,7 @@ void OSTaskInit()
     osThreadDef(daemontask, StartDAEMONTASK, osPriorityNormal, 0, 128);
     daemonTaskHandle = osThreadCreate(osThread(daemontask), NULL);
 
-#if !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH
+#if !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH || RECOVERY_BENCH
     osThreadDef(robottask, StartROBOTTASK, osPriorityNormal, 0, 1024);
     robotTaskHandle = osThreadCreate(osThread(robottask), NULL);
 #endif
@@ -103,16 +110,52 @@ void OSTaskInit()
     uiTaskHandle = osThreadCreate(osThread(uitask), NULL);
 
 #endif
-#if defined(GIMBAL_BOARD)
+#if defined(GIMBAL_BOARD) && !RECOVERY_BENCH
     osThreadDef(pitchtask, StartPitchTask, osPriorityAboveNormal, 0, 512);
     if (osThreadCreate(osThread(pitchtask), NULL) == NULL)
         Error_Handler();
 #endif
+#if !RECOVERY_BENCH
     DMMotorControlInit();
+#endif
 }
 
 __attribute__((noreturn)) void StartINSTASK(void const *argument)
 {
+#if defined(GIMBAL_BOARD) && !RECOVERY_BENCH
+    (void)argument;
+    const attitude_t *att = INS_Init();
+#if GIMBAL_BENCH
+    SPProtocolInit();
+#endif
+#if !GIMBAL_BENCH
+    // 完成校准后恢复正式版的姿态解算优先级。
+    osThreadSetPriority(osThreadGetId(), osPriorityAboveNormal);
+#endif
+    TickType_t wake = xTaskGetTickCount();
+    TickType_t last_tx = wake;
+    for (;;)
+    {
+        INS_Task();
+        // 云台板绕 Z 旋转 90°。实测抬头时 Roll 和 Y 陀螺读数均减小。
+        const float pitch_deg = PitchImuPublish(att->Roll, att->Gyro[Y], BMI088LastReadValid());
+        const TickType_t now = xTaskGetTickCount();
+        if (now - last_tx >= pdMS_TO_TICKS(2))
+        {
+            last_tx = now;
+            GimbalImuTxSend(att->Yaw, att->Gyro[Z], pitch_deg);
+        }
+#if GIMBAL_BENCH
+        VisionTargetUpdate(QEKF_INS.q, att->Yaw, att->Gyro[Z], pitch_deg, att->Gyro[Y]);
+#else
+        VisionSend();
+#endif
+        // 调度延误后不补发历史帧，保留最新的真实采样。
+        if (now != wake)
+            wake = now;
+        vTaskDelayUntil(&wake, pdMS_TO_TICKS(1));
+    }
+#else
     static float ins_start;
     static float ins_dt;
     INS_Init(); // 确保BMI088被正确初始化.
@@ -128,6 +171,7 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
         VisionSend(); // 解算完成后发送视觉数据,但是当前的实现不太优雅,后续若添加硬件触发需要重新考虑结构的组织
         osDelay(1);
     }
+#endif
 }
 
 __attribute__((noreturn)) void StartMOTORTASK(void const *argument)
