@@ -43,11 +43,10 @@ static DaemonInstance *rc_daemon_instance;
  *
  */
 #if !REMOTE_CONTROL_USE_SBUS
-static void RectifyRCjoystick()
+static int16_t DbusAxis(int value)
 {
-    for (uint8_t i = 0; i < 5; ++i)
-        if (abs(*(&rc_ctrl[TEMP].rc.rocker_l_ + i)) > 660)
-            *(&rc_ctrl[TEMP].rc.rocker_l_ + i) = 0;
+    value -= RC_CH_VALUE_OFFSET;
+    return value < -660 || value > 660 ? 0 : (int16_t)value;
 }
 
 #endif
@@ -104,12 +103,11 @@ static void sbus_to_rc(const uint8_t *b)
 static void dbus_to_rc(const uint8_t *sbus_buf)
 {
     // 摇杆,直接解算时减去偏置
-    rc_ctrl[TEMP].rc.rocker_r_ = ((sbus_buf[0] | (sbus_buf[1] << 8)) & 0x07ff) - RC_CH_VALUE_OFFSET;                              //!< Channel 0
-    rc_ctrl[TEMP].rc.rocker_r1 = (((sbus_buf[1] >> 3) | (sbus_buf[2] << 5)) & 0x07ff) - RC_CH_VALUE_OFFSET;                       //!< Channel 1
-    rc_ctrl[TEMP].rc.rocker_l_ = (((sbus_buf[2] >> 6) | (sbus_buf[3] << 2) | (sbus_buf[4] << 10)) & 0x07ff) - RC_CH_VALUE_OFFSET; //!< Channel 2
-    rc_ctrl[TEMP].rc.rocker_l1 = (((sbus_buf[4] >> 1) | (sbus_buf[5] << 7)) & 0x07ff) - RC_CH_VALUE_OFFSET;                       //!< Channel 3
-    rc_ctrl[TEMP].rc.dial = ((sbus_buf[16] | (sbus_buf[17] << 8)) & 0x07FF) - RC_CH_VALUE_OFFSET;                                 // 左侧拨轮
-    RectifyRCjoystick();
+    rc_ctrl[TEMP].rc.rocker_r_ = DbusAxis(((sbus_buf[0] | (sbus_buf[1] << 8)) & 0x07ff));                              //!< Channel 0
+    rc_ctrl[TEMP].rc.rocker_r1 = DbusAxis((((sbus_buf[1] >> 3) | (sbus_buf[2] << 5)) & 0x07ff));                       //!< Channel 1
+    rc_ctrl[TEMP].rc.rocker_l_ = DbusAxis((((sbus_buf[2] >> 6) | (sbus_buf[3] << 2) | (sbus_buf[4] << 10)) & 0x07ff)); //!< Channel 2
+    rc_ctrl[TEMP].rc.rocker_l1 = DbusAxis((((sbus_buf[4] >> 1) | (sbus_buf[5] << 7)) & 0x07ff));                       //!< Channel 3
+    rc_ctrl[TEMP].rc.dial = DbusAxis(((sbus_buf[16] | (sbus_buf[17] << 8)) & 0x07FF));                                 // 左侧拨轮
     // 开关,0左1右
     rc_ctrl[TEMP].rc.switch_right = ((sbus_buf[5] >> 4) & 0x0003);     //!< Switch right
     rc_ctrl[TEMP].rc.switch_left = ((sbus_buf[5] >> 4) & 0x000C) >> 2; //!< Switch left
@@ -121,7 +119,7 @@ static void dbus_to_rc(const uint8_t *sbus_buf)
     rc_ctrl[TEMP].mouse.press_r = sbus_buf[13];                 //!< Mouse Right Is Press ?
 
     //  位域的按键值解算,直接memcpy即可,注意小端低字节在前,即lsb在第一位,msb在最后
-    *(uint16_t *)&rc_ctrl[TEMP].key[KEY_PRESS] = (uint16_t)(sbus_buf[14] | (sbus_buf[15] << 8));
+    rc_ctrl[TEMP].key[KEY_PRESS].keys = (uint16_t)(sbus_buf[14] | (sbus_buf[15] << 8));
     if (rc_ctrl[TEMP].key[KEY_PRESS].ctrl) // ctrl键按下
         rc_ctrl[TEMP].key[KEY_PRESS_WITH_CTRL] = rc_ctrl[TEMP].key[KEY_PRESS];
     else

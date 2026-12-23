@@ -1,0 +1,86 @@
+// 由 test_command.py 与生产解包、CAN 收发和底盘决策模块一起编译。
+#define KEY(k) (1u << Key_##k)
+static Chassis_Ctrl_Cmd_s resolve(uint16_t keys, float relative)
+{
+    Chassis_Ctrl_Cmd_s cmd = {.chassis_mode=CHASSIS_FOLLOW_GIMBAL_YAW, .yaw_enable=1};
+    cmd.keyboard.keys=keys;
+    RobotKeyboardUpdate(&keyboard,&cmd,relative,1,0,.001f);
+    return cmd;
+}
+
+static void frame(int right,int left,uint16_t keys)
+{
+    uint8_t data[18]={0};
+    const int ch[]={1024,1024,364,1684};
+    for(int i=0;i<4;i++) for(int j=0;j<11;j++)
+        data[(i*11+j)/8] |= ((ch[i]>>j)&1)<<((i*11+j)%8);
+    data[5]|=(right<<4)|(left<<6);
+    data[6]=10;data[8]=5;data[14]=keys;data[15]=keys>>8;
+    dbus_to_rc(data);
+    ChassisControlSet();
+    CANCommSend(&sender,(uint8_t*)&chassis_cmd_send);
+    ChassisCommandReceive(&got);
+    assert(!memcmp(&got,&chassis_cmd_send,sizeof(got)));
+}
+
+int main(void)
+{
+    ChassisCommandInit();init_sender();
+    assert(sizeof(got)==38);
+    frame(RC_SW_DOWN,RC_SW_DOWN,KEY(W));assert(!got.yaw_enable);
+    frame(RC_SW_UP,RC_SW_UP,0);
+    frame(RC_SW_MID,RC_SW_UP,0);
+    assert(got.yaw_enable && got.chassis_mode==CHASSIS_NO_FOLLOW);
+    frame(RC_SW_DOWN,RC_SW_MID,0);
+    assert(got.chassis_mode==CHASSIS_DT7_STICK && got.stick.forward==660 && got.stick.turn==-660);
+    RobotKeyboardUpdate(&keyboard,&got,0,1,0,.001f);
+    assert(got.vx==1.5f && got.wz==2.f);
+    frame(RC_SW_DOWN,RC_SW_DOWN,KEY(A)|KEY(W));
+    assert(got.chassis_mode==CHASSIS_FOLLOW_GIMBAL_YAW && got.keyboard.keys==(KEY(A)|KEY(W)));
+    assert(!got.vx && !got.vy && !got.wz && !got.spin_command && got.keyboard.mouse_x==-10);
+    assert(fabsf(gimbal_cmd_send.pitch+.2f)<1e-5f);
+    float rate;uint8_t park;
+    assert(ChassisYawCommand(&rate,&park) && fabsf(rate+.4f)<1e-5f);
+    for(int i=0;i<5;i++)ChassisCommandReceive(&got);
+    assert(ChassisYawCommand(&rate,&park) && !rate);
+    ChassisControlSet();assert(!gimbal_cmd_send.pitch && !chassis_cmd_send.keyboard.mouse_x);
+    RobotKeyboardUpdate(&keyboard,&got,-PI/4,1,0,.001f);
+    assert(fabsf(got.vx-1)<1e-5f && !got.vy);
+    assert(resolve(KEY(W),0).vx==1 && resolve(KEY(S),0).vx==-1);
+    assert(resolve(KEY(A),0).wz>0 && resolve(KEY(D),.4f).wz<0);
+    assert(resolve(KEY(A),-79*PI/180).vx==0);
+    float partial=resolve(KEY(A),-85*PI/180).vx;
+    assert(fabsf(partial-.5f)<.001f);
+    assert(resolve(KEY(A),-PI/2).vx==1);
+    assert(resolve(KEY(D),-PI/2).vx==-1);
+    assert(resolve(0,-PI/2).wz<0 && !resolve(0,-PI/2).vx);
+    assert(resolve(KEY(D),-PI/2).vx==-1);
+    resolve(0,0);
+    assert(resolve(KEY(D),PI/2).vx==1 && resolve(KEY(A),PI/2).vx==-1);
+    assert(resolve(KEY(W)|KEY(S)|KEY(A)|KEY(D),0).vx==0);
+    assert(fabsf(resolve(KEY(S)|KEY(D),-PI/4).vx+1)<.001f);
+    assert(fabsf(resolve(KEY(S)|KEY(A),PI/4).vx+1)<.001f);
+    assert(fabsf(resolve(KEY(W)|KEY(D),PI/4).vx-1)<.001f);
+    assert(fabsf(ChassisFollowTurn(.1f,.1f,.001f))<.001f);
+    assert(ChassisFollowTurn(-PI+.1f,PI-.1f,.001f)>0);
+    resolve(0,0);
+    for(int i=0;i<50;i++){
+        Chassis_Ctrl_Cmd_s a=resolve(KEY(C)|KEY(Z)|KEY(Shift)|KEY(W),0);
+        assert(a.vx==2.25f && a.leg_length_target==.35f);
+    }
+    resolve(0,0);assert(resolve(KEY(C)|KEY(Z)|KEY(W),0).vx==.5f);
+    assert(resolve(KEY(W),0).leg_length_target==.15f);
+    assert(resolve(KEY(C)|KEY(Z)|KEY(W),0).vx==1);
+    for(int i=0;i<20;i++){
+        Chassis_Ctrl_Cmd_s a=resolve(KEY(R)|KEY(W),0);
+        assert(a.spin_command==1 && !a.vx && !a.vy);
+    }
+    resolve(0,0);assert(!resolve(KEY(R),0).spin_command);
+    frame(RC_SW_UP,RC_SW_DOWN,KEY(W));assert(!got.yaw_enable && got.park_command==CHASSIS_PARK_REQUEST);
+    RobotKeyboardUpdate(&keyboard,&got,0,1,0,.001f);
+    assert(!keyboard.active && !keyboard.spin);
+    assert(!resolve(KEY(R),0).spin_command);
+    online=0;
+    ChassisControlSet();assert(!chassis_cmd_send.yaw_enable && chassis_cmd_send.park_command==CHASSIS_PARK_LINK_LOST);
+    puts("DT7 DBUS / 38-byte CAN / chassis keyboard / follow / spin OK");
+}

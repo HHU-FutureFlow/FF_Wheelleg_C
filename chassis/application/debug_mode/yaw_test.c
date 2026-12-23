@@ -1,6 +1,9 @@
 #include "yaw_test.h"
 #include "gimbal_wave.h"
 #include "bsp_dwt.h"
+#include "vision_target_rx.h"
+
+volatile uint8_t yaw_vision_enable;
 
 #define YAW_R2D 57.29577951f
 
@@ -44,7 +47,17 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float f
     WaveConfig c = {yaw_wave_type, yaw_wave_loop, 0, yaw_wave_period,
                     yaw_wave_offset, yaw_wave_duty, yaw_wave_phase};
     c.amp = c.loop == WAVE_SPEED ? yaw_wave_speed_amp : yaw_wave_angle_amp;
-    yaw_test_conflict = wave + ramp + inertia > 1;
+    const uint8_t vision = yaw_vision_enable;
+    yaw_test_conflict = wave + ramp + inertia + (vision != 0) > 1;
+    if (vision)
+    {
+        float target;
+        last = TEST_IDLE;
+        yaw_wave_running = 0;
+        if (vision != 1 || !permitted || yaw_test_conflict || !VisionYawTarget(feedback, &target))
+            return (AxisTestInput){TEST_IDLE, 0, 0};
+        return (AxisTestInput){TEST_ANGLE, target, 0};
+    }
     GimbalTestMode_e mode = !permitted || yaw_test_conflict ? TEST_IDLE :
         ramp ? TEST_RAMP : inertia ? TEST_INERTIA : !wave ? TEST_REMOTE :
         c.loop == WAVE_SPEED ? TEST_SPEED : TEST_ANGLE;

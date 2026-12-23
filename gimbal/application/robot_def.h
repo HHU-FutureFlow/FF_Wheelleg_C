@@ -23,14 +23,16 @@
  * WHEELLEG_REMOTE_NONE: 不接遥控,纯站立调试。robot_cmd 每拍发布
  *   CHASSIS_STANDING_TEST,chassis 按原始硬编码基线跑(全零目标+腿长0.25m(rec_l_rise))。
  * WHEELLEG_REMOTE_SBUS: FS-i6X + iA6B (SW3两档=行驶使能, SW2三档=腿长挡, SW0运行中上拨停放、见过上挡后下挡使能)。
- * WHEELLEG_REMOTE_DBUS: DT7 (左开关下=遥控, 右开关下=急停),解析走DBUS分支。
+ * WHEELLEG_REMOTE_DBUS: DT7，右上停放、中/下使能，左上保持、中遥控、下键鼠。
  * WHEELLEG_REMOTE_VT02: 仅 USART1 接收图传或串口桥的 0x0304 键鼠帧。 */
 #define WHEELLEG_REMOTE_NONE 0
 #define WHEELLEG_REMOTE_SBUS 1
 #define WHEELLEG_REMOTE_DBUS 2
 #define WHEELLEG_REMOTE_VT02 3
-/* 选择控制模式后使用常规构建。双开时遥控器在线优先。 */
-#define WHEELLEG_REMOTE_MODE WHEELLEG_REMOTE_SBUS
+/* 正式构建默认 DT7/DBUS。接 iA6B 时用 -DWHEELLEG_REMOTE_MODE=WHEELLEG_REMOTE_SBUS 覆盖两板。 */
+#ifndef WHEELLEG_REMOTE_MODE
+#define WHEELLEG_REMOTE_MODE WHEELLEG_REMOTE_DBUS
+#endif
 #define WHEELLEG_VT02_FALLBACK 1 /* SBUS/DBUS 离线时允许 VT‑02 接管，设为 0 可关闭 */
 
 /* CMake 的台架构建注入 1；默认入口使用普通固件。 */
@@ -160,6 +162,7 @@ typedef enum
     CHASSIS_FOLLOW_GIMBAL_YAW, // 跟随模式，底盘叠加角度环控制
     CHASSIS_WHEELLEG_DRIVE,    // 轮腿遥控行驶: vx=前后速度指令(m/s), wz=转向角速度指令(rad/s)
     CHASSIS_STANDING_TEST,     // 轮腿站立调试: 全零目标+腿长0.25m(rec_l_rise),与未接遥控的硬编码基线一致
+    CHASSIS_DT7_STICK,        // DBUS 左杆原始通道，底盘板解算
 } chassis_mode_e;
 
 // 云台模式设置
@@ -239,7 +242,12 @@ typedef struct
     float wz;           // 旋转速度
     float offset_angle; // 底盘和归中位置的夹角
     chassis_mode_e chassis_mode;
-    int chassis_speed_buff;
+    // 仅在对应模式解释，复用原 4 字节槽，保留 REC1 台架标识和 38 字节布局。
+    union {
+        int chassis_speed_buff;
+        struct { uint16_t keys; int16_t mouse_x; } keyboard;
+        struct { int16_t forward, turn; } stick;
+    };
     float leg_length_target; // 行驶腿长目标 m(2026-11-15 SW2三挡: 0.15/0.25/0.35; 0=不使用→chassis恒 rec_l_rise, 态1~4/6/7 恢复流程不接)
     // UI部分
     //  ...

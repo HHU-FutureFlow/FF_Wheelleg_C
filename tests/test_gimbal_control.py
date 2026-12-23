@@ -67,6 +67,9 @@ volatile float yaw_imu_angle_deg,yaw_imu_speed_filtered;
 #endif
 """
         if bench:
+            code += 'static int vision_ok;\n'
+            code += ('uint8_t VisionPitchTarget(float *t){*t=.04f;return vision_ok;}\n' if axis=='pitch'
+                     else 'uint8_t VisionYawTarget(float f,float *t){*t=.04f;return vision_ok;}\n')
             code += '#include "gimbal_wave.c"\n#include "AX_ident.c"\n#include "AX_test.c"\n'
         code += r'''
 #include "AX_compensation.c"
@@ -195,6 +198,13 @@ int main(void){
  remote=0;rate=0;AX_bench_run=1;
  for(int i=0;i<5;i++)step();
  assert(m->stop_flag!=MOTOR_STOP && fabsf(AX_target_angle)<1e-5f);
+ AX_vision_enable=1;step();assert(m->stop_flag==MOTOR_STOP);
+ vision_ok=1;step();step();step();
+ assert(m->stop_flag!=MOTOR_STOP && fabsf(AX_target_angle-.04f)<1e-5f);
+ AX_wave_enable=1;step();assert(AX_test_conflict && m->stop_flag==MOTOR_STOP);
+ AX_wave_enable=0;step();step();assert(m->stop_flag!=MOTOR_STOP);
+ vision_ok=0;step();assert(m->stop_flag==MOTOR_STOP);
+ AX_vision_enable=0;
  AX_bench_run=0;step();assert(m->stop_flag==MOTOR_STOP);
  AX_bench_run=1;
  // 单独验证补偿项前记录已整定的台架默认值，再置零隔离各项。

@@ -1,4 +1,6 @@
 #pragma once
+#include <stdint.h>
+extern volatile uint8_t pitch_vision_enable; // 默认关闭，1 选择视觉角度，仍需本轴出力授权
 #include "axis_test.h"
 #include "pitch_ident.h"
 // wave_type 正弦/方波/三角坡，wave_loop 速度/角度。默认关闭，0.8 rad/s 或 0.15 rad，3 s。

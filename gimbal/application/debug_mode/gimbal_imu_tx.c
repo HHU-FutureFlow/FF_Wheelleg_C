@@ -17,6 +17,8 @@ void GimbalImuCommandBusy(uint8_t busy)
     command_busy = busy;
 }
 
+uint8_t GimbalImuCommandIsBusy(void) { return command_busy; }
+
 static void PutWord(uint8_t *p, uint16_t v)
 {
     p[0] = (uint8_t)v;

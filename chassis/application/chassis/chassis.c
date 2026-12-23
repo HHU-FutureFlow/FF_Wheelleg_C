@@ -8,6 +8,10 @@
 #include "super_cap.h"
 #ifdef CHASSIS_BOARD
 #include "chassis_command.h"
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+#include "robot_keyboard.h"
+#include "yaw_position.h"
+#endif
 #else
 #include "message_center.h"
 #endif
@@ -49,6 +53,11 @@ volatile LegFrictionPlan_s plan_l = {0}, plan_r = {0};
 static Subscriber_t *chassis_cmd_sub;
 #endif
 static Chassis_Ctrl_Cmd_s chassis_cmd_recv;
+#if defined(CHASSIS_BOARD) && WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+// CAN 只在新帧到达时覆盖快照。每拍从原始意图重新生成控制量。
+static Chassis_Ctrl_Cmd_s dt7_intent;
+static RobotKeyboard keyboard = ROBOT_KEYBOARD_INIT;
+#endif
 #define RC_DRIVE_ACTIVE_VX 0.02f /* m/s, |vx|低于此视为松杆→定点 */
 #define RC_STOP_ANCHOR_SPEED 0.02f /* m/s，2026-11-26 日志中首个位移峰 |ds| <= 0.017；新行为待实车 */
 #define STEP_COLLISION_WINDOW_MS 15000u /* SW1 单次检测窗口，修改源码后重新编译 */
@@ -933,8 +942,20 @@ void ChassisTask()
     /* ===== 接收 cmd 层指令 + 零力急停路径 =====
      * 边沿触发: Stop/Enable 只置标志,电机输出任务持续按标志发零/正常帧。 */
 #ifdef CHASSIS_BOARD
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+    if (ChassisCommandReceive(&dt7_intent))
+    {
+        keyboard = (RobotKeyboard)ROBOT_KEYBOARD_INIT;
+        last_step_request = dt7_intent.step_window_request;
+    }
+    chassis_cmd_recv = dt7_intent;
+    const float lead = drive_last && !spin_last ? ten_targets.yaw_target - ten_balance_observe.yaw : 0.f;
+    RobotKeyboardUpdate(&keyboard, &chassis_cmd_recv, yaw_relative_angle, yaw_position_valid,
+                        lead, CHASSIS_TICK_S);
+#else
     if (ChassisCommandReceive(&chassis_cmd_recv))
         last_step_request = chassis_cmd_recv.step_window_request;
+#endif
 #else
     SubGetMessage(chassis_cmd_sub, (void *)&chassis_cmd_recv);
 #endif

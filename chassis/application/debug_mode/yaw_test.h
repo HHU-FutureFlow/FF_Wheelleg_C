@@ -1,4 +1,6 @@
 #pragma once
+#include <stdint.h>
+extern volatile uint8_t yaw_vision_enable; // 默认关闭，1 选择视觉角度，仍需本轴出力授权
 #include "axis_test.h"
 #include "yaw_ident.h"
 // wave_type 正弦/方波/三角坡，wave_loop 速度/角度。默认关闭，角度正弦 0.10 rad，周期 0.125 s，速度幅值 0.5 rad/s。

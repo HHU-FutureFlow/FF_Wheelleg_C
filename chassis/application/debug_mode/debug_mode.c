@@ -10,6 +10,7 @@ void DebugModeTask(void) { RecoveryTestUpdate(osKernelSysTick()); }
 #include "chassis_command.h"
 #include "gimbal_yaw.h"
 #include "gimbal_imu_rx.h"
+#include "vision_target_rx.h"
 #include "yaw_alignment.h"
 #include "yaw_test.h"
 
@@ -21,6 +22,7 @@ void DebugModeInit(void)
     ChassisCommandInit();
     GimbalYawInit();
     GimbalImuRxInit();
+    VisionTargetRxInit();
 }
 
 void DebugModeTask(void)

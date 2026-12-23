@@ -29,6 +29,11 @@
 #include "gimbal_pitch.h"
 #include "gimbal_imu_tx.h"
 #include "pitch_imu.h"
+#if GIMBAL_BENCH
+#include "sp_protocol.h"
+#include "QuaternionEKF.h"
+#include "vision_target_tx.h"
+#endif
 
 // 速度滤波、陷波与前馈均按 2 ms 设计。
 static void StartPitchTask(void const *argument)
@@ -120,6 +125,9 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
 #if defined(GIMBAL_BOARD) && !RECOVERY_BENCH
     (void)argument;
     const attitude_t *att = INS_Init();
+#if GIMBAL_BENCH
+    SPProtocolInit();
+#endif
 #if !GIMBAL_BENCH
     // 完成校准后恢复正式版的姿态解算优先级。
     osThreadSetPriority(osThreadGetId(), osPriorityAboveNormal);
@@ -137,7 +145,9 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
             last_tx = now;
             GimbalImuTxSend(att->Yaw, att->Gyro[Z], pitch_deg);
         }
-#if !GIMBAL_BENCH
+#if GIMBAL_BENCH
+        VisionTargetUpdate(QEKF_INS.q, att->Yaw, att->Gyro[Z], pitch_deg, att->Gyro[Y]);
+#else
         VisionSend();
 #endif
         // 调度延误后不补发历史帧，保留最新的真实采样。

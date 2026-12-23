@@ -156,11 +156,14 @@ modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
 application/debug_mode/yaw_compensation.c \
 application/debug_mode/gimbal_imu_rx.c \
+application/debug_mode/vision_target_rx.c \
 application/gimbal/gimbal_yaw.c \
 application/gimbal/yaw_position.c \
 application/gimbal/dm4310_config.c \
 application/gimbal/gimbal.c \
 application/chassis/chassis.c \
+application/chassis/robot_keyboard.c \
+application/chassis/chassis_follow.c \
 application/chassis/chassis_command.c \
 application/chassis/chassis_friction.c \
 application/chassis/chassis_gas_spring.c \

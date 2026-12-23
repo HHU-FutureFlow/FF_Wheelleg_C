@@ -62,9 +62,10 @@ static uint8_t rc_stopped=1,mouse_key_stopped,swa_park_requested;
 #undef WHEELLEG_REMOTE_HAS_VT02
 #define WHEELLEG_REMOTE_HAS_VT02 0
 '''
+    common=src
     src+=cut(remote,'static int16_t SbusAxis','#else')
     src+=cut(read('gimbal/modules/algorithm/user_lib.h'),'static inline float LowPassStep','\n}')+'\n}\n'
-    src+=cut(cmd,'static float vx_cmd_lpf;','\n#endif\n\n#if WHEELLEG_REMOTE_HAS_VT02')+'\n'
+    src+=cut(cmd,'#if WHEELLEG_REMOTE_MODE != WHEELLEG_REMOTE_DBUS','\n#endif\n\n#if WHEELLEG_REMOTE_HAS_VT02')+'\n'
     src+=cut(cmd,'static void ChassisControlSet(void)','void RobotCMDTask()')
     src+=r'''
 #include "chassis_park.h"
@@ -140,8 +141,24 @@ int main(void){
 '''
     (t/'test.c').write_text(src,encoding='utf8')
     includes=['chassis/application','chassis/application/chassis','chassis/modules/can_comm','chassis/modules/algorithm','chassis/modules/daemon','gimbal/modules/remote']
-    subprocess.run(['gcc','-std=c11','-fshort-enums','-I.',*['-I'+str(root/i) for i in includes],'test.c','-o','test.exe'],cwd=t,check=True)
+    subprocess.run(['gcc','-std=c11','-fshort-enums','-DWHEELLEG_REMOTE_MODE=WHEELLEG_REMOTE_SBUS','-I.',*['-I'+str(root/i) for i in includes],'test.c','-o','test.exe'],cwd=t,check=True)
     subprocess.run([t/'test.exe'],cwd=t,check=True)
+
+    # 同一个 38 字节 CAN 桩，切到 DT7 分支后从原始 18 字节帧直到机身速度。
+    (t/'user_lib.h').write_text('#pragma once\n#define PI 3.14159265f\n#define PI2 (PI*2)\n' +
+        cut(read('chassis/modules/algorithm/user_lib.h'),'static inline float WrapPi(', 'static inline float WrapAngleFrom'),encoding='utf8')
+    dbus=common+cut(remote,'static int16_t DbusAxis','#endif')+cut(remote,'static void dbus_to_rc','#endif')
+    dbus+='#include "gimbal_mouse.c"\n#include "chassis_follow.c"\n#include "robot_keyboard.c"\n'
+    dbus+=cut(cmd,'#if WHEELLEG_REMOTE_MODE != WHEELLEG_REMOTE_DBUS','\n#endif\n\n#if WHEELLEG_REMOTE_HAS_VT02')+'\n'
+    dbus+=cut(cmd,'static void ChassisControlSet(void)','void RobotCMDTask()')
+    dbus+='static CANCommInstance sender; static RobotKeyboard keyboard=ROBOT_KEYBOARD_INIT;\n'
+    dbus+='static void init_sender(void){\n'+cut(cmd,'    CANComm_Init_Config_s comm_conf','    cmd_can_comm =')+'sender=*CANCommInit(&comm_conf); }\n'
+    dbus+=read('tests/dt7_cases.inc')
+    (t/'dt7.c').write_text(dbus,encoding='utf8')
+    subprocess.run(['gcc','-std=c11','-fshort-enums','-DWHEELLEG_REMOTE_MODE=WHEELLEG_REMOTE_DBUS',
+                    '-I.',*['-I'+str(root/i) for i in includes+['gimbal/application/cmd']],
+                    'dt7.c','-lm','-o','dt7.exe'],cwd=t,check=True)
+    subprocess.run([t/'dt7.exe'],cwd=t,check=True)
 
 
 
