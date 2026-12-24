@@ -68,13 +68,13 @@ int main(void){
     near_value(yaw_imu_speed,-1.25f);near_value(yaw_imu_speed_deg,-71.61972f);
     tick+=2;GimbalImuTxSend(-179.25f,1,0);GimbalImuRxUpdate();
     near_value(yaw_imu_angle_deg,180.75f);
-    const float filtered = 1.f - 2.25f * expf(-6.283185307f * 32.f * .002f);
+    const float filtered = 1.f - 2.25f * expf(-6.283185307f * 145.f * .002f);
     near_value(yaw_imu_speed,1.f);near_value(yaw_imu_speed_filtered,filtered);
     GimbalImuRxUpdate();near_value(yaw_imu_speed_filtered,filtered);
     yaw_imu_lpf_hz=0;
     tick+=2;GimbalImuTxSend(179,0,0);GimbalImuRxUpdate();
     near_value(yaw_imu_angle_deg,179);
-    near_value(yaw_imu_speed_filtered,0);yaw_imu_lpf_hz=32;
+    near_value(yaw_imu_speed_filtered,0);yaw_imu_lpf_hz=145;
     receive(&sink);sink.rx_len=7;receive(&sink);
     sink.rx_len=8;sink.rx_buff[6]=1;receive(&sink);
     sink.rx_buff[6]=3;sink.rx_buff[1]=0x7f;receive(&sink);
@@ -110,6 +110,7 @@ int main(void){
     GimbalImuTxSend(0,0,0);GimbalImuRxUpdate();near_value(yaw_imu_diff_deg,.64842f);
     // 重新同步，两侧初始零点不同。重复读同一帧不能让对齐提前完成。
     tick+=25;GimbalImuTxSend(179,0,0);GimbalImuRxUpdate();
+    yaw_align_enable=1; // 新固件默认 0（不进零点重学），本用例测试绘图对齐功能显式开启
     for(int i=0;i<200;i++)YawAlignmentUpdate(0,539,539,0,1);
     assert(!yaw_align_valid);
     for(int i=0;i<149;i++){

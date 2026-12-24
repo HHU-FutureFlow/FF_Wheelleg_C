@@ -7,12 +7,9 @@
 #define IMU_CAN_ID 0x315u
 #define IMU_RAD_PER_DEG 0.01745329252f
 
-#if GIMBAL_BENCH
-YAW_PARAM uint8_t yaw_angle_source = 1, yaw_speed_source = 1;
-#endif
 volatile float yaw_imu_angle, yaw_imu_angle_deg;
 volatile float yaw_imu_speed, yaw_imu_speed_deg;
-YAW_PARAM float yaw_imu_lpf_hz = 32.f; // 2026-12-22 8 Hz 台架验证，30→32 Hz
+YAW_PARAM float yaw_imu_lpf_hz = GIMBAL_BENCH ? 145.f : 32.f; // 2026-12-23 双前馈台架 32→145 Hz
 volatile float yaw_imu_speed_filtered;
 volatile float pitch_imu_angle_deg;
 volatile float yaw_imu_diff_deg;

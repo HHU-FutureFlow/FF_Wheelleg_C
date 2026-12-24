@@ -9,6 +9,8 @@
 #if GIMBAL_BENCH
 #include "pitch_test.h"
 #include "pitch_alignment.h"
+#include "vision_target_tx.h"
+#include "mouse_bench.h"
 #endif
 #include "pitch_imu.h"
 #include "pitch_compensation.h"
@@ -22,16 +24,13 @@ volatile float pitch_target_angle = 0.0f;      // pitch 目标角度，rad（水
 PITCH_PARAM float pitch_zero_angle = -2.682f;
 PITCH_PARAM int8_t pitch_sign = -1;
 // 2026-12-22 IMU 双环实测配置。3 s 角度方波的 ±0.5° 时间达标率为 79.56%。
-PITCH_PARAM float pitch_angle_kp = 10.0f;
-PITCH_PARAM float pitch_angle_ki = 0.0f;          // 角度环 Ki
+PITCH_PARAM float pitch_angle_kp = GIMBAL_BENCH ? 17.0f : 10.0f;   // 台架 2026-12-25 鼠标定稿 17，正式原值 10
+PITCH_PARAM float pitch_angle_ki = GIMBAL_BENCH ? 0.2f : 0.0f;     // 台架定稿外环积分 0.2 消重力静差，正式原值 0
 PITCH_PARAM float pitch_angle_kd = 0.0f;          // 角度环 Kd
-PITCH_PARAM float pitch_speed_kp = 0.5f;
+PITCH_PARAM float pitch_speed_kp = GIMBAL_BENCH ? 0.7f : 0.5f;     // 台架定稿 0.7，正式原值 0.5
 PITCH_PARAM float pitch_speed_ki = 0.021f;
 PITCH_PARAM float pitch_speed_kd = 0.0021f;
-PITCH_PARAM float pitch_angle_max_speed = 2.0f;   // 外环输出限幅，rad/s
-#if GIMBAL_BENCH
-volatile uint8_t pitch_bench_run = 0; // 台架 EP 启停：1=允许出力，0=撤力（替代遥控授权）
-#endif
+PITCH_PARAM float pitch_angle_max_speed = GIMBAL_BENCH ? 3.0f : 2.0f; // 台架定稿外环限速 3.0 rad/s，正式原值 2.0
 #if GIMBAL_BENCH
 PITCH_PARAM float pitch_torque_max = 7.0f;
 #else
@@ -70,12 +69,24 @@ static void PitchObserve(void)
     pitch_target_angle_deg = pitch_target_angle * PITCH_DEG_PER_RAD;
     pitch_speed_ref_deg = pitch_debug_speed_ref * PITCH_DEG_PER_RAD;
     pitch_angle_err_deg = pitch_debug_angle_err * PITCH_DEG_PER_RAD;
-    PitchAlignmentUpdate(pitch_bench_run, pitch_encoder_online, pitch_target_angle_deg,
+    PitchAlignmentUpdate(bench_enable, pitch_encoder_online, pitch_target_angle_deg,
                          pitch_actual_angle_deg, pitch_actual_speed);
 }
 #endif
 
 static uint8_t active;
+#if GIMBAL_BENCH
+static uint8_t last_mouse_remote; // 鼠标台架切入首拍锚定当前反馈角，避免从上一源残留目标跳变
+volatile uint8_t pitch_home_auto_enable = 1;
+volatile float pitch_home_speed = 1.0f;
+volatile float pitch_home_tol = 0.02f;
+volatile float pitch_home_still_rad_s = 0.05f;
+volatile uint32_t pitch_home_settle_ms = 200u;
+volatile uint32_t pitch_home_timeout_ms = 4000u;
+volatile uint8_t pitch_home_state = 0;
+static uint32_t ph_state_ms, ph_last_ms, ph_still_ms;
+static float ph_target;
+#endif
 #if !GIMBAL_BENCH
 static uint8_t home_pending;
 #endif
@@ -101,6 +112,7 @@ void GimbalPitchInit(void)
         },
     };
     pitch_motor = DMMotorInitWithRange(&config, &dm4310_range);
+    DMMotorSetAutoEnableRetry(pitch_motor, 1); // 上电电机比 MCU 晚就绪错过单次 0xFC 时，使能请求期间自动补发直至硬件使能
     DMMotorStop(pitch_motor);
     DMMotorSetCtrlMode(pitch_motor, DM_CTRL_TORQUE); // 串级 PID 计算后以力矩模式下发
 
@@ -143,6 +155,7 @@ static void PitchReset(uint8_t online, float angle)
     PitchCompReset();
 #if GIMBAL_BENCH
     pitch_pid_torque = 0;
+    last_mouse_remote = 0;
 #endif
     pitch_debug_ff = 0.0f;
     pitch_limit_warn = 0;
@@ -210,6 +223,82 @@ static float PitchBrake(float torque, float angle, float velocity, uint8_t brake
     return torque;
 }
 
+#if GIMBAL_BENCH
+// 上电自动回水平（仅台架上电一次）：到水平后保持出力，鼠标源或 bench_enable 接管后永久交权。
+// 正常控制中 Yaw 手动重触发（yaw_home_trigger）不经过本状态机，Pitch 完全不受影响。
+static void PitchHomeBenchGate(uint8_t *permitted, AxisTestInput *test, uint8_t hw_ok,
+                               float feedback, float feedback_rate, float angle)
+{
+    if (pitch_home_auto_enable != 1u || pitch_home_state == 3u || pitch_home_state == 4u)
+    {
+        if (pitch_home_state != 3u)
+            pitch_home_state = 4u;
+        return;
+    }
+    if (bench_enable == 1u || MouseBenchPitchActive())
+    {
+        pitch_home_state = 4u;
+        return;
+    }
+    const uint32_t now = HAL_GetTick();
+    uint32_t dt_ms = now - ph_last_ms;
+    if (dt_ms == 0u) dt_ms = 1u;
+    if (dt_ms > 10u) dt_ms = 10u;
+    ph_last_ms = now;
+
+    if (pitch_home_state == 0u)
+    {
+        *permitted = 0;
+        if (!hw_ok || !pitch_imu_online)
+            ph_state_ms = now;
+        else if (now - ph_state_ms >= 100u)
+        {
+            ph_target = feedback;
+            ph_still_ms = 0;
+            ph_state_ms = now;
+            pitch_home_state = 1u;
+        }
+        return;
+    }
+    // state 1 回正转动 / state 2 水平保持：仅绕过 bench_enable/鼠标门控，其余硬件保护与原机械限位保留。
+    if (!hw_ok || !pitch_imu_online ||
+        (pitch_home_state == 1u && now - ph_state_ms > pitch_home_timeout_ms))
+    {
+        pitch_home_state = 3u;
+        *permitted = 0;
+        return;
+    }
+    if (pitch_home_state == 1u)
+    {
+        float speed = pitch_home_speed;
+        if (!isfinite(speed) || speed < 0.05f) speed = 0.05f;
+        if (speed > pitch_angle_max_speed) speed = pitch_angle_max_speed;
+        const float diff = -ph_target;
+        const float step_max = speed * ((float)dt_ms * 0.001f);
+        ph_target += fminf(step_max, fmaxf(-step_max, diff));
+    }
+    const float offset = feedback - angle;
+    ph_target = fminf(pitch_limit_max + offset, fmaxf(pitch_limit_min + offset, ph_target));
+    test->mode = TEST_ANGLE;
+    test->value = ph_target;
+    test->brake = 0;
+    *permitted = 1;
+
+    if (pitch_home_state == 1u)
+    {
+        if (fabsf(feedback) < fmaxf(0.001f, pitch_home_tol) &&
+            fabsf(feedback_rate) < fmaxf(0.005f, pitch_home_still_rad_s))
+        {
+            ph_still_ms += dt_ms;
+            if (ph_still_ms >= pitch_home_settle_ms)
+                pitch_home_state = 2u;
+        }
+        else
+            ph_still_ms = 0;
+    }
+}
+#endif
+
 void GimbalPitchControl(void)
 {
     if (pitch_motor == NULL)
@@ -228,13 +317,10 @@ void GimbalPitchControl(void)
     pitch_actual_angle_deg = angle * 57.29577951f;
     const float velocity = (float)pitch_sign * raw_velocity;                // 同方向的速度，rad/s
 #if GIMBAL_BENCH
-    // 台架：EP 启停开关直接授权，遥控器/SW0 不参与，遥控器可关机。
-    const uint8_t ready = PitchImuUpdate(pitch_bench_run);
-    if (!ready)
-        pitch_bench_run = 0; // 失效或运行中切源需重新授权，不在恢复瞬间追赶旧目标
-    const uint8_t cmd_ok = ready && pitch_bench_run == 1u;
-    const float feedback = pitch_angle_source ? pitch_imu_angle : angle;
-    const float feedback_rate = pitch_speed_source ? pitch_imu_speed : velocity;
+    // 台架使能：波形/视觉源沿用 bench_enable；鼠标源由左使能+右下拨直接接管，无需 EP 写门控。
+    const uint8_t ready = PitchImuUpdate(1);
+    const uint8_t cmd_ok = ready && (bench_enable == 1u || MouseBenchPitchActive());
+    const float feedback = pitch_imu_angle, feedback_rate = pitch_imu_speed;
     pitch_encoder_online = online && isfinite(angle) && isfinite(velocity);
     pitch_encoder_raw_rad = raw_angle;
     pitch_actual_speed_deg = velocity * PITCH_DEG_PER_RAD;
@@ -251,24 +337,34 @@ void GimbalPitchControl(void)
     const uint8_t cmd_ok = ready && RobotCMDPitchPermitted() && isfinite(rate) &&
                            isfinite(feedback) && isfinite(feedback_rate);
 #endif
-    uint8_t permitted = dm4310_calibrated && online && cmd_ok &&
-                        isfinite(angle) && isfinite(velocity) && (pitch_sign == 1 || pitch_sign == -1) &&
-                        pitch_limit_min < pitch_limit_max && BRAKE_J > 0 &&
+    const uint8_t hw_ok = dm4310_calibrated && online &&
+                          isfinite(angle) && isfinite(velocity) && (pitch_sign == 1 || pitch_sign == -1) &&
+                          pitch_limit_min < pitch_limit_max && BRAKE_J > 0 &&
 #if GIMBAL_BENCH
-                        isfinite(BRAKE_J) && isfinite(pitch_brake_torque) &&
-                        isfinite(BRAKE_LOAD) && BRAKE_LOAD >= 0 && pitch_brake_torque <= 7 &&
-                        pitch_brake_torque - BRAKE_LOAD > BRAKE_J && pitch_torque_max >= pitch_brake_torque &&
-                        isfinite(pitch_limit_delay_s) && pitch_limit_delay_s >= 0 &&
-                        isfinite(pitch_limit_min) && isfinite(pitch_limit_max) &&
+                          isfinite(BRAKE_J) && isfinite(pitch_brake_torque) &&
+                          isfinite(BRAKE_LOAD) && BRAKE_LOAD >= 0 && pitch_brake_torque <= 7 &&
+                          pitch_brake_torque - BRAKE_LOAD > BRAKE_J && pitch_torque_max >= pitch_brake_torque &&
+                          isfinite(pitch_limit_delay_s) && pitch_limit_delay_s >= 0 &&
+                          isfinite(pitch_limit_min) && isfinite(pitch_limit_max) &&
 #endif
-                        isfinite(pitch_angle_max_speed) && pitch_angle_max_speed > 0 &&
-                        isfinite(pitch_torque_max) && pitch_torque_max > 0;
+                          isfinite(pitch_angle_max_speed) && pitch_angle_max_speed > 0 &&
+                          isfinite(pitch_torque_max) && pitch_torque_max > 0;
+    uint8_t permitted = hw_ok && cmd_ok;
 #if GIMBAL_BENCH
     pitch_actual_torque = pitch_sign * sample.torque;
     pitch_actual_angle = angle;
     pitch_actual_speed = velocity;
     AxisTestInput test = PitchTestUpdate(permitted, angle, velocity, feedback);
     permitted = permitted && test.mode != TEST_IDLE;
+    PitchHomeBenchGate(&permitted, &test, hw_ok, feedback, feedback_rate, angle);
+#endif
+#if !GIMBAL_BENCH
+    uint8_t mouse_pitch_act = 0;
+    float mouse_pitch_step = 0.f;
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+    // 在 !permitted 早退之前调用以便门控关闭时清空余账；正式鼠标增量不经 RobotCMDPitchRate。
+    mouse_pitch_step = RobotCMDPitchMouseStep(0.002f, permitted, &mouse_pitch_act);
+#endif
 #endif
     if (!permitted || !active)
     {
@@ -321,6 +417,8 @@ void GimbalPitchControl(void)
     uint8_t brake = 0;
 #if GIMBAL_BENCH
     brake = test.brake;
+    if (test.mode != TEST_REMOTE)
+        last_mouse_remote = 0;
     if (test.mode == TEST_INERTIA || test.mode == TEST_RAMP)
     {
         pitch_target_angle = feedback;
@@ -339,10 +437,20 @@ void GimbalPitchControl(void)
 #endif
         {
 #if GIMBAL_BENCH
-            if (test.mode == TEST_ANGLE)
+            if (test.mode == TEST_REMOTE)
+            {
+                if (!last_mouse_remote)
+                    pitch_target_angle = feedback;
+                pitch_target_angle += test.value; // 余量池本拍角度增量，机械限位沿用下方 clamp
+                last_mouse_remote = 1;
+            }
+            else if (test.mode == TEST_ANGLE)
                 pitch_target_angle = test.value;
             else
                 pitch_target_angle += RobotCMDPitchRate() * 0.002f;
+#elif WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+            // 鼠标激活时累加余量池本拍角度增量（切入首拍增量为 0，保留 home_pending/复位锚定目标不跳变）
+            pitch_target_angle += mouse_pitch_act ? mouse_pitch_step : rate * 0.002f;
 #else
             pitch_target_angle += rate * 0.002f;
 #endif

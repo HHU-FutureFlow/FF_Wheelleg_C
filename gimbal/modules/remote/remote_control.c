@@ -18,6 +18,8 @@ static RC_ctrl_t rc_ctrl[2];     //[0]:当前数据TEMP,[1]:上一次的数据LA
 // Global scalar telemetry, independent of chassis test modes.
 volatile int16_t rc_right_x, rc_right_y, rc_left_x, rc_left_y, rc_dial;
 volatile unsigned int rc_switch_left, rc_switch_right, rc_online;
+// 有效 DBUS/SBUS 帧计数与时间戳：供鼠标台架按“新帧到达”消费位移，不改动 mouse 解析本身。
+volatile uint32_t rc_frame_seq, rc_frame_ms;
 
 static void RemoteControlUpdateMonitor(uint8_t online)
 {
@@ -172,6 +174,8 @@ static void RemoteControlRxCallback(void)
 #else
     dbus_to_rc(b);
 #endif
+    rc_frame_seq++;
+    rc_frame_ms = HAL_GetTick();
     RemoteControlUpdateMonitor(1);
     rc_received = 1;
     DaemonReload(rc_daemon_instance);

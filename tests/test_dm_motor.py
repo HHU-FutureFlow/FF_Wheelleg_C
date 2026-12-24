@@ -31,6 +31,7 @@ typedef struct {float MaxOut,IntegralLimit,Kp,Ki,Kd,DeadBand;int Improve;} PIDIn
 #define PIDCalculate(p,m,r) ((p)->Kp*((r)-(m)))
 enum {PID_Integral_Limit=1, PID_Trapezoid_Intergral=2, PID_Derivative_On_Measurement=4};
 typedef int DaemonInstance,osThreadId;
+typedef struct {int dummy;} UART_HandleTypeDef;
 typedef struct {void (*callback)(void*); void *owner_id; int reload_count;} Daemon_Init_Config_s;
 #define DaemonRegister(x) NULL
 #define DaemonReload(x) ((void)0)
@@ -46,7 +47,7 @@ static int osThreadCreate(osThreadDef_t *d,void *m){
 def run(code, paths=()):
     with tempfile.TemporaryDirectory() as tmp:
         t=Path(tmp)
-        for name in 'main controller bsp_can daemon general_def user_lib cmsis_os bsp_log robot_def bsp_dwt chassis_command robot_cmd'.split():
+        for name in 'main controller bsp_can daemon general_def user_lib cmsis_os bsp_log robot_def bsp_dwt chassis_command robot_cmd usart'.split():
             (t/(name+'.h')).touch()
         (t/'main.c').write_text(stubs+code,encoding='utf8')
         subprocess.run(['gcc','-std=c11','-I.',*['-I'+str(p) for p in (motor,motor/'DMmotor',*paths)],

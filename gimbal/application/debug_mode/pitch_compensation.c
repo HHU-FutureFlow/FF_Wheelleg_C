@@ -4,8 +4,8 @@
 PITCH_PARAM uint8_t pitch_ff_enable = 1;
 PITCH_PARAM uint8_t pitch_ff_accel_enable = 1;
 // 2026-12-22 台架实测值，角度以上仰为正，输出方向由 GimbalPitchControl 统一转换。
-PITCH_PARAM float pitch_ff_g_sin = -0.15f;
-PITCH_PARAM float pitch_ff_g_cos = -0.15f;
+PITCH_PARAM float pitch_ff_g_sin = GIMBAL_BENCH ? 0.11f : -0.15f;  // 台架定稿 +0.11，正式原值 -0.15
+PITCH_PARAM float pitch_ff_g_cos = GIMBAL_BENCH ? 0.11f : -0.15f;  // 台架定稿 +0.11，正式原值 -0.15
 PITCH_PARAM float pitch_ff_friction = 0.255f;
 PITCH_PARAM float pitch_ff_friction_hi = 0.f;
 PITCH_PARAM float pitch_ff_friction_lo = 0.f;

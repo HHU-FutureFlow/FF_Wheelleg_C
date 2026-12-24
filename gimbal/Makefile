@@ -157,6 +157,8 @@ modules/alarm/buzzer.c \
 application/debug_mode/pitch_compensation.c \
 application/debug_mode/pitch_imu.c \
 application/debug_mode/gimbal_imu_tx.c \
+application/debug_mode/mouse_bench.c \
+application/debug_mode/imu_yaw_zero_rx.c \
 application/debug_mode/vision_target_tx.c \
 modules/master_machine/sp_protocol.c \
 application/gimbal/gimbal_pitch.c \

@@ -21,6 +21,7 @@
 #include "master_process.h"
 
 static INS_t INS;
+volatile float ins_yaw_offset_deg = 0.f;
 static IMU_Param_t IMU_Param;
 static PIDInstance TempCtrl = {0};
 
@@ -162,10 +163,13 @@ void INS_Task(void)
         }
         BodyFrameToEarthFrame(INS.MotionAccel_b, INS.MotionAccel_n, INS.q); // 转换回导航系n
 
-        INS.Yaw = QEKF_INS.Yaw;
+        float yaw_out = QEKF_INS.Yaw - ins_yaw_offset_deg;
+        while (yaw_out > 180.0f) yaw_out -= 360.0f;
+        while (yaw_out <= -180.0f) yaw_out += 360.0f;
+        INS.Yaw = yaw_out;
         INS.Pitch = QEKF_INS.Pitch;
         INS.Roll = QEKF_INS.Roll;
-        INS.YawTotalAngle = QEKF_INS.YawTotalAngle;
+        INS.YawTotalAngle = QEKF_INS.YawTotalAngle - ins_yaw_offset_deg;
 
         VisionSetAltitude(INS.Yaw, INS.Pitch, INS.Roll);
     }

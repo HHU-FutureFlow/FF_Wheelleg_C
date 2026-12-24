@@ -5,7 +5,7 @@
 | 项目 | 已确认 | 还需验证 |
 | --- | --- | --- |
 | [DT7 键鼠框架](DT7键鼠控制框架.md) | `ebb057a` 已提交，云台发意图、底盘解算，双板默认 DBUS，保留 SBUS 编译覆盖；2026-12-23 用户实车反馈基本逻辑通过、整车可正常响应控制 | Yaw/Pitch 鼠标跟随灵敏度与速度偏低、A/D 转向回正、速度与腿长档数值待调；正式电机参数为 `const` 不可 EP 在线写，在线调参改造方案待用户确认 |
-| [趴地视觉台架](视觉趴地台架.md) | `ebb057a` 已提交，接入 SP 和 CAN1 0x317；仅 `GIMBAL_BENCH`/`WHEELLEG_DEBUG_MODE` 编译生效，干净导出验证正式 ELF 不含视觉符号、六种构建通过 | 台架未烧录实测，待核对坐标、通信时序和跟随误差 |
+| [趴地视觉台架](视觉趴地台架.md) | `ebb057a` 已提交，接入 SP 和 CAN1 0x317；仅 `GIMBAL_BENCH`/`WHEELLEG_DEBUG_MODE` 编译生效，干净导出验证正式 ELF 不含视觉符号、六种构建通过 | `fcf6e59` 工作区已接入 0x319 Yaw 双前馈，双板台架及正式构建、十组主机测试通过。用户烧录后 EP 核实同序号前馈，3 N·m 在线整定，60 s 达标率 95.59%，P95 0.5732°。台架默认值已固化，待烧录复测 |
 | 正式起立与停车 | `549c800` 工作区接入[贴地轨迹与低位接管](../chassis/application/chassis/chassis.md)，原偏置不变。七构建、九组主机测试及 ELF/BIN 核对通过 | 未烧录，待验实际导轮支撑、接管偏移和通信 C-07/C-08 |
 | 收腿停车台架 | 基于 `549c800` 工作区，[双板 bench-recovery](收腿停车台架.md) 由 SW0 启停，底盘 DAP 观察。已取消跟踪冻结、驻留和动作超时，新版未实测 | 未烧录，待验贴地、同步、锁定和缓释。C-07 仍待平衡接管测试 |
 | Yaw 同零点绘图 | `4248d3e` 工作区，底盘 bench-gimbal 已烧录校验，EP 静止对齐有效 | 带载跟踪与掉线实测 |
@@ -20,6 +20,8 @@
 | V15 参数 | 轮距 434 mm，25 cm 档共用偏置 −0.069 rad，折叠判据 0.145 m 和 0.90 rad。底盘八档 K 使用带电 14.8 kg 估算版，100/125 mm 新 LESO 与原六档历史表共用索引。用户反馈平衡和 s 跟随良好，[起立后退](KNOWN-ISSUES.md#c-07)待处理。 | 核验左右腿解算、折叠判定和闭环静差 |
 | 气弹簧与摩擦 | 补偿默认开启，GRF 加回弹簧力，摩擦表可在线整定。主机模型及两板构建通过 | 零力核对 C-05，验证受力、接地与直接撤力回弹。起立、停车流程未改 |
 | 电机线程 | DM 独立任务名与 5 实例已测，HT 未动 | 确认实车固件版本及 C-05 标定 |
+| 鼠标手感台架（余量池） | 仅 `bench-gimbal`：云台板按新 DBUS 帧序号消费位移增量，灵敏度换算后走余量池在各轴 2 ms 环内释放；Yaw 经空闲 CAN1 `0x31B` 发累计目标角（防重不丢），Pitch 本板释放；`TEST_REMOTE` 接入原角度积分与双环，电机参数/框架未动，全部鼠标参数 `volatile`。免 EP 门控直控：左拨杆 `switch_left` 先上后下使能（上拨停），右拨杆 `switch_right` 下拨进鼠标控制（离开下拨退出撤力）；`mouse_bench_enable` 默认 1 | 双板台架编译、`test_mouse_bench.py` 等主机测试和 ELF 符号核对通过；未烧录、未实机调参，手感参数待定稿后再移植正式版 |
+| Yaw 上电回正与零点（台架） | 仅 `bench-gimbal`：IMU 仍为闭环反馈；云台 INS 输出层加 `ins_yaw_offset_deg`（不动内部 EKF 四元数与 Roll/Pitch），上电装载窗口经 CAN1 `0x31D` 平滑对齐编码器偏角后自动限速回正到编码器零位 `yaw_relative_angle≈0` 并锁定偏置；EP `yaw_home_trigger` 与预留键沿触发重跑回正（不改偏置，只回正 Yaw）；上电自动回正时 Pitch 同步回正到 IMU 水平 0 rad 并保持出力直到鼠标或 `bench_enable` 接管（`gimbal_pitch.c` `PitchHomeBenchGate`，`pitch_home_*` 参数） | 双板台架编译、`test_yaw_home.py` 跨模块仿真及 ELF 符号核对通过，未烧录未实机验证。注意 DBUS 16 位键掩码无 J 键，实体键掩码暂留 0（用户决定键位暂时待定，留待后续统一键位设计一起处理） |
 | 工程地图 | 暂缓移植 | 双板实现稳定后再核对视图、连线和源码位置 |
 
 下一步见[双板迁移待办](../双板迁移待办.md)。[原单板状态快照](../chassis/.Doc/STATUS.md)仅作历史参考。
@@ -116,3 +118,13 @@
 - 2026-12-23 Codex 将 chassis 与 gimbal 的 WHEELLEG_REMOTE_MODE 正式默认值切换为 WHEELLEG_REMOTE_DBUS。两板常规构建为 DBUS，离线 SBUS 覆盖构建和全部十组主机测试通过。未烧录。
 
 - 2026-12-23 · WorkBuddy 按用户授权将 DT7 键鼠与趴地视觉台架工作区改动合并提交为 `ebb057a` 并推送 `KazeYamu`（电机正式接入已在 `cb9f741`）。提交前在干净暂存导出树完成两板 DBUS 正式、SBUS 覆盖、云台台架共 6 个构建，正式 ELF 无视觉符号，用户指示已验证代码不再重复验证后停止后续主机测试并提交；未改任何参数默认值。同步更新本表顶部基线、正式云台与视觉状态描述，PR #5 更新说明后合入 `main`。
+
+- 2026-12-23 · Codex 更新趴地台架 Yaw 速度和加速度前馈的构建、验证状态。
+- 2026-12-23 · Codex 记录 Yaw 上位机曲线在线整定验收通过，未固化。
+- 2026-12-24 · Codex 固化底盘台架 Yaw 参数，22 项 ELF 初值匹配，正式 BIN 不变。
+- 2026-12-24 · WorkBuddy 按用户确认在双板 `bench-gimbal` 新增鼠标手感余量池模块（`mouse_bench` / `mouse_yaw_rx`、CAN1 `0x31B`、`TEST_REMOTE` 分支与 `rc_frame_seq`），未改电机参数和正式版源码，编译与主机测试通过，未烧录。
+- 2026-12-24 · WorkBuddy 在双板 `bench-gimbal` 实现 INS 输出层 yaw 零点偏置（`ins_task.c` 加 `ins_yaw_offset_deg` 默认 0，正式行为不变）与台架回正模块（`yaw_home` / `imu_yaw_zero_rx`，CAN1 `0x31D` 装载），编译、主机测试与 ELF 符号核对通过，未烧录；DBUS 无 J 键，实体键触发暂留掩码 0。
+- 2026-12-24 · WorkBuddy 按用户要求去掉台架鼠标 EP 门控并交换使能/模式拨杆：左拨杆 `switch_left` 使能、右拨杆 `switch_right` 下拨进鼠标控制，`mouse_bench_enable` 默认 1（`mouse_bench_rc_gate` 删除）；Pitch/Yaw 出力门控在台架下同时接受 `MouseBenchPitchActive()`/`MouseYawLinkActive()`，回正手动触发条件改用 `cmd_ok`。编译、`test_mouse_bench.py`（含拨杆流程）等主机测试与 `test_firmware_layout.py` 通过，未烧录。
+- 2026-12-25 · WorkBuddy 按用户确认一并修复四项：①Yaw 间歇抖动根因（`yaw_alignment` 的 `running` 只认 `bench_enable`，免 EP 门控鼠标时误判未运行反复学零点改 `feedback_offset_deg`）：台架闭环 `feedback` 改为直接用 `yaw_imu_angle`、`debug_mode.c` 传 `VisionBenchEnabled() || MouseYawLinkActive()`、`yaw_align_enable` 默认 0；②`yaw_zero_angle` 按实测改为 `1.72408f`（云台朝前时原始 position）；③DM4310 上电晚于 MCU 就绪错过唯一一次 `0xFC` 导致上电不进使能：`dmmotor.c/.h` 新增按实例可选的 `DMMotorSetAutoEnableRetry`（两板 `dmmotor` 逐字节同步，`DMMotorDecode` 全配置写入 `state`），在 `MOTOR_ENALBED` 且硬件状态非使能（`state!=1`）时每 ~100ms 补发 `0xFC`（故障态交替 `0xfb`），期间只发零力矩 MIT 保反馈，默认 0 不影响底盘腿电机，Yaw/Pitch init 均开启；④台架 `yaw_rate_ff_gain` 默认改 `0.3`（正式仍 `0.39`）。按用户指示只编译未跑测试，双板 `bench-gimbal` 编译通过，未烧录未写 EP。
+- 2026-12-25 · WorkBuddy 按用户截图定稿参数固化鼠标/Pitch 手感（用户宣布键鼠云台先调到这）：`mouse_pitch_max_rate` 默认 3.0、`mouse_pitch_rem_max` 默认 0.3（`rad_per_count` 保持 0.0015）；`PITCH_PARAM` 按 `GIMBAL_BENCH ? 定稿 : 正式原值` 固化（台架 `pitch_angle_kp=17`、`pitch_angle_ki=0.2`、`pitch_angle_max_speed=3`、`pitch_speed_kp=0.7`、`pitch_ff_g_sin=0.11`、`pitch_ff_g_cos=0.11`，正式参数常量保持原值不变）。云台 `bench-gimbal` 重编经 GDB 核对 ELF 初值一致，未烧录。
+- 2026-12-25 · WorkBuddy 将鼠标云台余量池逻辑移植正式固件（按用户“现在更换”及拨杆也改的指令）：正式 DBUS 拨杆改为**左拨杆 `switch_left` 使能/停放**（`RemoteStopSwitch` DBUS 分支，上拨停止+可控停放请求，先上后下解锁）、**右拨杆 `switch_right` 模式**（下拨键鼠、中拨摇杆、上拨保持）。正式键鼠 Pitch 在 `robot_cmd.c` 按 `rc_frame_seq` 新帧入账余量池并在 `gimbal_pitch.c` 2 ms 环积分（方向反转为 `dir=+1`，参数 0.0015/3.0/0.012/0.3），台架 `mouse_pitch_dir` 同步改为默认 +1；正式键鼠 Yaw 用 `0x312` 鼠标模式下闲置的 `float yaw_speed_ref` 字段传本次激活累计目标角给底盘（复用 38 B 协议不改长度、复用在线守护），底盘 `chassis_command.c` `ChassisYawMouseStep` 在 `gimbal_yaw.c` 2 ms 环按 6.0/0.012/1.0 释放，替换旧 `mouse_ticks=5` 与 `±1 rad/s` 硬卡；键盘 `keyboard.keys` 仍供底盘 WASD，`robot_keyboard` 与停放状态机不变。正式 `home_pending` 首次回机头/回水平锚定与机械限位保留；正式电机环 `PITCH_PARAM` 常量与 `yaw_rate_ff_gain` 保持原值。主机协议/控制/鼠标/IMU 测试及双板正式+bench-gimbal 编译、`test_firmware_layout.py` 7 项通过；正式版新逻辑未上车实测。

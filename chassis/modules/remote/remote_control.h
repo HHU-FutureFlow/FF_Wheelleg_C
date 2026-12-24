@@ -122,6 +122,8 @@ typedef struct
     uint8_t key_count[3][16];
 } RC_ctrl_t;
 
+extern volatile uint32_t rc_frame_seq, rc_frame_ms; // 有效遥控帧序号与接收时刻 ms（台架鼠标按新帧消费用）
+
 /* ------------------------- Internal Data ----------------------------------- */
 
 /**

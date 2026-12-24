@@ -10,12 +10,19 @@ void GimbalPitchInit(void);
 void GimbalPitchControl(void);
 
 #if GIMBAL_BENCH
-extern volatile uint8_t pitch_bench_run;
 extern volatile float pitch_target_angle_deg, pitch_actual_angle_deg, pitch_actual_speed_deg;
 extern volatile float pitch_speed_ref_deg, pitch_feedback_angle_deg, pitch_feedback_speed_deg;
 extern volatile float pitch_angle_err_deg, pitch_imu_diff_deg;
 extern volatile uint8_t pitch_encoder_online;
 extern volatile float pitch_encoder_raw_rad; // 未扣机械零点的电机展开角
+// 上电 Pitch 自动回水平（仅台架，上电一次；正常手动重触发 Yaw 回正不影响 Pitch）
+extern volatile uint8_t pitch_home_auto_enable; // 默认 1
+extern volatile float pitch_home_speed;         // 默认 1.0 rad/s 回正目标斜坡速率
+extern volatile float pitch_home_tol;           // 默认 0.02 rad 水平判据
+extern volatile float pitch_home_still_rad_s;   // 默认 0.05 rad/s 静止判据
+extern volatile uint32_t pitch_home_settle_ms;  // 默认 200 ms 稳定保持时间
+extern volatile uint32_t pitch_home_timeout_ms; // 默认 4000 ms 回正超时
+extern volatile uint8_t pitch_home_state;       // 0 等反馈 / 1 回正中 / 2 水平保持 / 3 异常退出 / 4 已交权
 #endif
 extern PITCH_PARAM float pitch_brake_inertia; // 0.0118 kg·m²
 extern PITCH_PARAM float pitch_brake_load;    // 0.47 N·m

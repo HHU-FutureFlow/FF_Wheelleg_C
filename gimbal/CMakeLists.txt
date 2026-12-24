@@ -130,6 +130,8 @@ if(WHEELLEG_DEBUG_MODE)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
             application/debug_mode/pitch_test.c
+            application/debug_mode/mouse_bench.c
+            application/debug_mode/imu_yaw_zero_rx.c
             application/debug_mode/vision_target_tx.c
             application/debug_mode/pitch_alignment.c
             application/debug_mode/gimbal_wave.c

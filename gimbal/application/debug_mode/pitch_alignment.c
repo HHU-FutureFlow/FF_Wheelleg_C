@@ -51,7 +51,7 @@ void PitchAlignmentUpdate(uint8_t running, uint8_t encoder_ok, float target_deg,
         }
     }
     // 对地目标与 IMU 共用基准，机械目标与电机共用基准。IMU 离线不冻结电机曲线。
-    const float origin = pitch_angle_source ? imu_zero : motor_zero;
+    const float origin = imu_zero;
     pitch_plot_target_deg = target_deg - (pitch_align_valid ? origin : 0);
     pitch_plot_encoder_deg = motor_deg - (pitch_align_valid ? motor_zero : 0);
     pitch_plot_encoder_err_deg = pitch_plot_target_deg - pitch_plot_encoder_deg;

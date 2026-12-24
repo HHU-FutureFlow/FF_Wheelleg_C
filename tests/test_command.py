@@ -31,6 +31,9 @@ typedef int attitude_t, Bullet_Speed_e, Enemy_Color_e, UART_HandleTypeDef;
 #define __set_PRIMASK(x) (void)(x)
 #define LOGWARNING(...)
 #define Error_Handler() abort()
+static uint32_t test_hal_ms;
+uint32_t HAL_GetTick(void){ return test_hal_ms; }
+volatile uint32_t rc_frame_seq, rc_frame_ms;
 int hcan1;
 typedef struct CANInstance {void *id; uint8_t rx_buff[8],tx_buff[8],rx_len;} CANInstance;
 typedef struct {int *can_handle; int tx_id,rx_id; void *id; void (*can_module_callback)(CANInstance*);} CAN_Init_Config_s;

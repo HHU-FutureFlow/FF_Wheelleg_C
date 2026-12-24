@@ -68,6 +68,7 @@ typedef struct
     DaemonInstance* motor_daemon;
     uint32_t lost_cnt;
     DMMotorCtrlMode_e ctrl_mode;
+    uint8_t auto_enable_retry; // 默认 0；置 1 后在 MOTOR_ENALBED 且硬件未确认使能时自动补发 0xFC（0=失能 1=使能 >=8=故障）
 }DMMotorInstance;
 
 typedef enum
@@ -102,6 +103,7 @@ void DMMotorCaliEncoder(DMMotorInstance *motor);
 void DMMotorControlInit();
 void DMMotorSetMode(DMMotor_Mode_e cmd, DMMotorInstance *motor);
 void DMMotorSetCtrlMode(DMMotorInstance *motor, DMMotorCtrlMode_e mode);
+void DMMotorSetAutoEnableRetry(DMMotorInstance *motor, uint8_t enable);
 
 /**
  * @brief 位置模式下，把一个"绝对目标角"换算成离当前位置最近的那个等价指令（差值按 2π 归一化）。

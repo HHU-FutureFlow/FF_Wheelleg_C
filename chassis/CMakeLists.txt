@@ -132,6 +132,8 @@ if(WHEELLEG_DEBUG_MODE)
         target_sources(basic_framework PRIVATE
             application/debug_mode/debug_mode.c
             application/debug_mode/yaw_test.c
+            application/debug_mode/mouse_yaw_rx.c
+            application/debug_mode/yaw_home.c
             application/debug_mode/vision_target_rx.c
             application/debug_mode/gimbal_wave.c
             application/debug_mode/yaw_alignment.c
