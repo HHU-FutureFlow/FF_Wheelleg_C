@@ -98,11 +98,20 @@
  * SHOOT_FRICTION_ENABLE: 1=启用（RobotInit 建两个 N630 实例、RobotTask 跑 ShootFrictionTask）
  * 目标转速为电机轴机械 deg/s（沿用 Omni-main 云台数值），按弹速档位选择 */
 #ifndef SHOOT_FRICTION_ENABLE
-#define SHOOT_FRICTION_ENABLE 0
+#define SHOOT_FRICTION_ENABLE 1
 #endif
 #define FRICTION_SPEED_REF_15 5000.0f  // 15 m/s 档，电机轴 deg/s
 #define FRICTION_SPEED_REF_18 20000.0f // 18 m/s 档
 #define FRICTION_SPEED_REF_30 46000.0f // 30 m/s 档（未接裁判系统弹速时默认档）
+/* 单电调台架（当前只有一块 N630 电调）：要创建的 VESC ID：0=左右都建(1/2)，1=只建左(ID1)，2=只建右(ID2) */
+#ifndef SHOOT_FRICTION_SINGLE_ID
+#define SHOOT_FRICTION_SINGLE_ID 1
+#endif
+/* 台架无遥控直通测试：非 0 时 ShootFrictionTask 忽略 shoot_cmd，直接使能并输出该目标电转速（ERPM=机械RPM×7）。
+ * 7000 ERPM = 机械 1000 rpm；正式联遥控后改回 0。 */
+#ifndef SHOOT_FRICTION_TEST_ERPM
+#define SHOOT_FRICTION_TEST_ERPM 7000
+#endif
 // 机器人底盘修改的参数,单位为mm(毫米)
 #define WHEEL_BASE 350              // 纵向轴距(前进后退方向)
 #define TRACK_WIDTH 300             // 横向轮距(左右平移方向)

@@ -88,10 +88,14 @@ void ShootFrictionInit(void)
         .motor_type = N630,
     };
 
+#if SHOOT_FRICTION_SINGLE_ID == 0 || SHOOT_FRICTION_SINGLE_ID == 1
     cfg.can_init_config.tx_id = SHOOT_FRICTION_VESC_ID_LEFT;
     friction_l = N630MotorInit(&cfg);
+#endif
+#if SHOOT_FRICTION_SINGLE_ID == 0 || SHOOT_FRICTION_SINGLE_ID == 2
     cfg.can_init_config.tx_id = SHOOT_FRICTION_VESC_ID_RIGHT;
     friction_r = N630MotorInit(&cfg);
+#endif
 
     friction_target_erpm[0] = friction_target_erpm[1] = 0.0f;
     if (friction_l != NULL)
@@ -134,6 +138,11 @@ void ShootFrictionSetTargetErpmLR(float left_erpm, float right_erpm)
 void ShootFrictionSetTargetMechDps(float mech_dps)
 {
     const float erpm = MechDpsToErpm(mech_dps);
+    ShootFrictionSetTargetErpm(erpm);
+}
+
+void ShootFrictionSetTargetErpm(float erpm)
+{
     ShootFrictionSetTargetErpmLR(erpm, SHOOT_FRICTION_RIGHT_SIGN * erpm);
 }
 
@@ -159,6 +168,11 @@ static void ShootFrictionUpdateDebug(void)
 void ShootFrictionTask(void)
 {
     static float dps;
+#if SHOOT_FRICTION_TEST_ERPM != 0
+    /* 台架无遥控直通测试：忽略 shoot_cmd，直接使能并输出固定目标电转速（ERPM） */
+    ShootFrictionEnable();
+    ShootFrictionSetTargetErpm((float)SHOOT_FRICTION_TEST_ERPM);
+#else
     /* 未收到新消息时 shoot_cmd_recv 保留上一帧（SubGetMessage 无数据不写） */
     SubGetMessage(shoot_sub, &shoot_cmd_recv);
 
@@ -209,6 +223,7 @@ void ShootFrictionTask(void)
         ShootFrictionSetTargetMechDps(0.0f);
         dbg_fric_speed_ovr_applied = 0.0f;
     }
+#endif
 
     ShootFrictionUpdateDebug();
     if (shoot_pub != NULL)

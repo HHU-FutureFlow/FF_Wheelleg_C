@@ -21,8 +21,9 @@ void ShootFrictionTask(void);
 
 /* 直接设目标（调试/后续指令对接）：
  * mech_dps : 电机轴机械角速度 deg/s（与 Omni 的 FRICTION_SPEED_REF_* 单位一致）
- * erpm     : 电转速 ERPM = 机械 RPM × 极对数(7) */
+ * erpm     : 电转速 ERPM = 机械 RPM × 极对数(7)（左右反向对转，右轮自动取负） */
 void ShootFrictionSetTargetMechDps(float mech_dps);
+void ShootFrictionSetTargetErpm(float erpm);
 void ShootFrictionSetTargetErpmLR(float left_erpm, float right_erpm);
 
 /* 使能 / 停止（停止会把目标清零并撤掉输出力矩） */
