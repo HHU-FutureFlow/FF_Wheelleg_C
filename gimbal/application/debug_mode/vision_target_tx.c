@@ -16,7 +16,6 @@
 #define VISION_HEARTBEAT_MS 20u
 #define VISION_FF_ID 0x319u
 static CANInstance *link, *ff_link;
-volatile uint8_t bench_enable;
 volatile uint32_t vision_tx_drops;
 
 void VisionTargetTxInit(void)
@@ -57,9 +56,9 @@ void VisionTargetUpdate(float roll_code_deg, float yaw_deg, float gyro_z, float 
         SPProtocolSend(q_send, yaw_deg / PITCH_DEG_PER_RAD, gyro_z, pitch_deg / PITCH_DEG_PER_RAD, -gyro_y);
     }
     SPSnapshot s;
-    uint8_t fresh = SPProtocolGetSnapshot(&s) && ready;
+    uint8_t fresh = SPProtocolGetSnapshot(&s) && ready && BenchVisionAllowed();
     uint8_t mode = fresh ? s.target.mode : 0;
-    uint8_t enable = bench_enable == 1;
+    uint8_t enable = BenchOutputAllowed();
     uint32_t now = HAL_GetTick();
     // 新视觉帧、模式/使能变化立即发；20 ms 周期心跳供底盘确认跨板使能链路在线。
     if (initialized && sent_count == s.count && sent_mode == mode &&
@@ -98,12 +97,20 @@ void VisionTargetUpdate(float roll_code_deg, float yaw_deg, float gyro_z, float 
     else ++vision_tx_drops;
 }
 
-uint8_t VisionPitchTarget(float *target)
+uint8_t VisionPitchMotion(float *target, float *rate, float *acc)
 {
     SPSnapshot s;
-    if (!SPProtocolGetSnapshot(&s)) return 0;
+    if (!BenchVisionAllowed() || !SPProtocolGetSnapshot(&s)) return 0;
     // 上位机与本机闭环约定均为抬头（上仰）为正，直接取用。
     *target = s.target.pitch;
+    *rate = s.target.pitch_vel;
+    *acc = s.target.pitch_acc;
     return 1;
+}
+
+uint8_t VisionPitchTarget(float *target)
+{
+    float rate, acc;
+    return VisionPitchMotion(target, &rate, &acc);
 }
 #endif

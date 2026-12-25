@@ -34,7 +34,7 @@ void DebugModeTask(void)
     ChassisCommandReceive(&cmd);
     GimbalImuRxUpdate();
     GimbalYawControl();
-    YawAlignmentUpdate(VisionBenchEnabled() || MouseYawLinkActive(), yaw_target_angle_deg, yaw_actual_angle_deg,
+    YawAlignmentUpdate(VisionBenchEnabled(), yaw_target_angle_deg, yaw_actual_angle_deg,
                        yaw_actual_speed, yaw_position_valid);
 }
 #else

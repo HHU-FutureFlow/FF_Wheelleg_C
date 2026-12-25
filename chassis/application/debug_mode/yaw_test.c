@@ -39,6 +39,8 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float f
                             VisionYawCommand *vision)
 {
     *vision = (VisionYawCommand){0};
+    static float hold_angle;
+    static uint8_t holding;
     static GimbalTestMode_e last;
     static WaveState state;
     static uint8_t last_type, last_wave;
@@ -48,13 +50,14 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float f
                     yaw_wave_offset, yaw_wave_duty, yaw_wave_phase};
     c.amp = c.loop == WAVE_SPEED ? yaw_wave_speed_amp : yaw_wave_angle_amp;
     uint8_t mouse_active = 0;
-    const float mouse_step = MouseYawRxStep(0.002f, permitted, &mouse_active);
-    // 唯一使能门控为云台板 bench_enable 的跨板同步（由 permitted 传入）；鼠标源优先于波形/视觉。
+    const float mouse_step = MouseYawRxStep(0.002f, permitted && !wave && !ramp && !inertia, &mouse_active);
+    // 辨识和波形独立选择，手动控制不能抢占测试或积压鼠标增量。
     GimbalTestMode_e mode = !permitted ? TEST_IDLE :
         ramp ? TEST_RAMP : inertia ? TEST_INERTIA : mouse_active ? TEST_REMOTE :
         !wave ? TEST_ANGLE : c.loop == WAVE_SPEED ? TEST_SPEED : TEST_ANGLE;
     if (mode != last || wave != last_wave || (wave && last_type != c.type))
     {
+        holding = 0;
         last = mode;
         last_type = c.type;
         last_wave = wave;
@@ -66,6 +69,7 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float f
         if (mode == TEST_IDLE)
             return (AxisTestInput){0};
     }
+    if (!permitted) return (AxisTestInput){0};
     if (mode == TEST_RAMP || mode == TEST_INERTIA)
     {
         float torque = YawIdentify(mode == TEST_RAMP, now - state.last_ms, angle - state.center, speed);
@@ -76,7 +80,10 @@ AxisTestInput YawTestUpdate(uint8_t permitted, float angle, float speed, float f
     if (!wave)
     {
         // 无新鲜视觉目标时保持当前反馈角，不撤力。
-        VisionYawTarget(feedback, vision);
+        const uint8_t fresh = VisionYawTarget(feedback, vision);
+        if (!fresh && !holding) hold_angle = feedback;
+        holding = !fresh;
+        if (holding) vision->angle = hold_angle;
         yaw_wave_running = 0;
         return (AxisTestInput){.mode = TEST_ANGLE, .value = vision->angle};
     }

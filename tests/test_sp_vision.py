@@ -25,6 +25,9 @@ volatile uint8_t gimbal_imu_online=1;
 volatile float yaw_imu_angle=3.13f,pitch_imu_zero_deg;
 volatile int8_t pitch_imu_sign=-1;
 static unsigned ms=10;
+static uint8_t permit=1,auto_aim=1;
+uint8_t BenchOutputAllowed(void){return permit;}
+uint8_t BenchVisionAllowed(void){return permit && auto_aim;}
 static Callback cb, ff_cb;
 static CANInstance bus, ff_bus;
 static uint8_t buf[64],*pending;
@@ -57,7 +60,7 @@ int main(void){
  VisionYawCommand cmd;
  float target,q[4]={1,0,0,0};
  SPSnapshot s;
- SPTarget t={{'S','P'},2,-3.13f,-.4326f,50,.12f,0,0,0};
+ SPTarget t={{'S','P'},2,-3.13f,-.4326f,50,.12f,-.7f,3.f,0};
  Append_CRC16_Check_Sum((uint8_t*)&t,29);
  feed(&t,29);assert(SPProtocolGetSnapshot(&s));
  assert(!VisionBenchEnabled());
@@ -71,6 +74,8 @@ int main(void){
  assert(SPProtocolGetSnapshot(&s)&&s.count==32);
  // 俯仰 pitch_deg=10（抬头为正 10°）、侧倾 roll_code_deg=2、gyro_y=-0.3
  pending=NULL;VisionTargetUpdate(2.f,0,0,10,-.3f);
+ float pv,pa;
+ assert(VisionPitchMotion(&target,&pv,&pa)&&pv==-.7f&&pa==3.f);
  assert(VisionPitchTarget(&target)&&fabsf(target-.12f)<1e-5f);
  assert(VisionYawTarget(7.5f,&cmd)&&fabsf(cmd.angle-7.5231853f)<1e-5f);
  assert(cmd.ff_valid && fabsf(cmd.vel+.433f)<1e-5f && cmd.acc==50);
@@ -82,7 +87,7 @@ int main(void){
  float invalid=NAN;ff_bus.rx_buff[0]--;memcpy(ff_bus.rx_buff+4,&invalid,4);ff_cb(&ff_bus);
  assert(VisionYawTarget(0,&cmd)&&!cmd.ff_valid);
  CANTransmit(&ff_bus,0);assert(VisionYawTarget(0,&cmd)&&cmd.ff_valid);
- assert(!VisionBenchEnabled());
+ assert(VisionBenchEnabled());
  // 校验四元数、标量 pitch/pitch_vel 均为抬头为正且自洽
  {
    float *q=((SPFeedback*)pending)->q;
@@ -93,14 +98,18 @@ int main(void){
    assert(fabsf(rdeg-2.f)<1e-3f);
    assert(fabsf(((SPFeedback*)pending)->pitch_vel-0.3f)<1e-6f);
  }
- // 云台板写 bench_enable=1 后跨板同步到底盘，上报 mode 同步为 1
- bench_enable=1;pending=NULL;VisionTargetUpdate(0,0,0,0,0);
+ // 手动模式保留出力许可，撤销视觉。上拨则同时撤销出力。
+ auto_aim=0;pending=NULL;VisionTargetUpdate(0,0,0,0,0);
+ assert(VisionBenchEnabled() && !((SPFeedback*)pending)->mode);
+ assert(!VisionPitchTarget(&target) && !VisionYawTarget(0,&cmd));
+ permit=0;VisionTargetUpdate(0,0,0,0,0);assert(!VisionBenchEnabled());
+ permit=auto_aim=1;pending=NULL;feed(&t,29);VisionTargetUpdate(0,0,0,0,0);
  assert(VisionBenchEnabled()&&((SPFeedback*)pending)->mode==1);
- // 视觉断流后云台板持续心跳，bench_enable 保持，视觉目标超时失效
+ // 视觉断流后云台板持续心跳，拨杆许可保持，视觉目标超时失效
  pending=NULL;ms+=79;VisionTargetUpdate(0,10,0,0,0);
  assert(((SPFeedback*)pending)->yaw>0 && fabsf(((SPFeedback*)pending)->pitch)<1e-6f);
  assert(VisionYawTarget(7.5f,&cmd)&&cmd.ff_valid);
- ms++;assert(VisionYawTarget(7.5f,&cmd)&&!cmd.ff_valid);
+ ms++;assert(!VisionYawTarget(7.5f,&cmd)&&!cmd.ff_valid && VisionBenchEnabled());
  ms+=81;VisionTargetUpdate(0,10,0,0,0);
  assert(!VisionYawTarget(7.5f,&cmd)&&!VisionPitchTarget(&target));
  assert(VisionBenchEnabled());
@@ -109,13 +118,15 @@ int main(void){
  feed(&t,29);VisionTargetUpdate(0,0,0,0,0);assert(VisionYawTarget(0,&cmd)&&cmd.ff_valid);
  // 最后一个邮箱留给角度/撤力，前馈未发送时禁止沿用上一帧。
  free_slots=1;feed(&t,29);
- bench_enable=0;VisionTargetUpdate(0,0,0,0,0);assert(!VisionBenchEnabled());
+ VisionTargetUpdate(0,0,0,0,0);assert(VisionBenchEnabled());
  assert(!free_slots && VisionYawTarget(0,&cmd) && !cmd.ff_valid);
  free_slots=3;
  feed(&t,29);VisionTargetUpdate(0,0,0,0,0);
  assert(VisionYawTarget(0,&cmd)&&cmd.ff_valid);
  t.mode=0;Append_CRC16_Check_Sum((uint8_t*)&t,29);feed(&t,29);
  VisionTargetUpdate(0,0,0,0,0);assert(!VisionYawTarget(0,&cmd)&&!VisionPitchTarget(&target));
+ t.mode=1;Append_CRC16_Check_Sum((uint8_t*)&t,29);feed(&t,29);
+ VisionTargetUpdate(0,0,0,0,0);assert(VisionYawTarget(0,&cmd)&&VisionPitchTarget(&target));
  t.mode=1;t.yaw=NAN;Append_CRC16_Check_Sum((uint8_t*)&t,29);feed(&t,29);
  assert(!SPProtocolGetSnapshot(&s));
 }

@@ -106,12 +106,12 @@ void GimbalYawControl(void)
         sample.position, sample.total_position, yaw_zero_angle, sign);
     const float angle = yaw_actual_angle;
 #if GIMBAL_BENCH
-    // 台架使能：波形/视觉源沿用 bench_enable（0x317 同步）；鼠标源由 0x31B 有效位直接许可。
+    // 0x317 是所有源的拨杆许可，0x31B 手动输入不能绕过停止或跨板超时。
     const float feedback = yaw_imu_angle; // 修正后 INS 输出已是机头零点，闭环直接用 IMU 航向（与正式一致），不再叠 feedback_offset_deg
     const float feedback_rate = yaw_imu_speed_filtered;
     yaw_feedback_angle_deg = feedback * 57.29577951f;
     yaw_feedback_speed_deg = feedback_rate * 57.29577951f;
-    const uint8_t cmd_ok = VisionBenchEnabled() || MouseYawLinkActive();
+    const uint8_t cmd_ok = VisionBenchEnabled();
 #else
     // 航向只取云台 IMU，不使用底盘 INS。编码器只提供车头偏角和机械速度。
     const float feedback = yaw_imu_angle, feedback_rate = yaw_imu_speed_filtered;
@@ -135,10 +135,12 @@ void GimbalYawControl(void)
     yaw_actual_speed_deg = speed * 57.29577951f;
     VisionYawCommand vision;
     float home_target = 0.f;
-    const YawHomeCtrl_e home_ctrl = YawHomeStep(
+    const uint8_t home_key = ChassisYawHomeKeyEdge();
+    if (!cmd_ok) YawHomeStop();
+    const YawHomeCtrl_e home_ctrl = !cmd_ok ? YAW_HOME_CTRL_HOLD_OFF : YawHomeStep(
         located && gimbal_imu_online && isfinite(feedback) && isfinite(feedback_rate),
         feedback, yaw_relative_angle, feedback_rate, cmd_ok,
-        ChassisYawHomeKeyEdge(), &home_target);
+        home_key, &home_target);
     const uint8_t home_drive = home_ctrl == YAW_HOME_CTRL_DRIVE;
     const uint8_t home_hold = home_ctrl == YAW_HOME_CTRL_HOLD_OFF;
     // 回正/偏置装载期间 run=0 调用 YawTestUpdate，清鼠标余量池并避免鼠标/波形/自瞄源抢目标。
@@ -154,7 +156,7 @@ void GimbalYawControl(void)
     const uint8_t rate_ready = (test.mode == TEST_ANGLE || test.mode == TEST_REMOTE) && gimbal_imu_online;
     if (!rate_ready)
         YawRateFFReset();
-    permitted = home_drive || (home_hold ? 0 : (permitted && test.mode != TEST_IDLE && gimbal_imu_online));
+    permitted = permitted && !home_hold && (home_drive || test.mode != TEST_IDLE) && gimbal_imu_online;
 #else
     const uint8_t speed_source = 1;
     permitted = permitted && gimbal_imu_online && isfinite(feedback) &&

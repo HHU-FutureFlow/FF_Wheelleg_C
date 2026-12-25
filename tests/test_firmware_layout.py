@@ -49,7 +49,8 @@ for folder, required in variants.items():
             assert axis+"_"+suffix in syms, (folder, suffix)
         assert axis+"_pid_enable" not in syms
         if axis == "pitch":
-            assert {"bench_enable", "VisionTargetUpdate", "pitch_home_auto_enable", "pitch_home_state"} <= syms
+            assert "bench_enable" not in syms
+            assert {"BenchOutputAllowed", "BenchVisionAllowed", "VisionTargetUpdate", "pitch_home_auto_enable", "pitch_home_state"} <= syms
         else:
             assert {"VisionBenchEnabled", "vision_yaw_rx"} <= syms
         assert axis+"_vision_enable" not in syms and axis+"_bench_run" not in syms

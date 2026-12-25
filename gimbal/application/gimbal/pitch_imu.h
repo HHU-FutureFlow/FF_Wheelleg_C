@@ -5,7 +5,7 @@
 #define PITCH_DEG_PER_RAD 57.29577951f
 #define PITCH_IMU_TIMEOUT_MS 10u
 
-// 台架固定 IMU 双环反馈，不再切源。
+// 云台俯仰 IMU 反馈，正式版与台架共用，不再切源。
 extern PITCH_PARAM int8_t pitch_imu_sign; // 默认 -1，本机上仰时原始 Roll 减小
 extern PITCH_PARAM float pitch_imu_zero_deg; // 默认 0，枪管水平时的原始 INS.Roll，°
 extern volatile float pitch_imu_raw_deg, pitch_imu_raw_speed; // °、rad/s

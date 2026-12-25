@@ -4,7 +4,7 @@
 
 // 目标角速度前馈，独立于力矩补偿开关。默认开启，零增益时仅观测。
 extern YAW_PARAM uint8_t yaw_rate_ff_enable;
-extern YAW_PARAM float yaw_rate_ff_gain;   // 台架 1，正式版 0.39，无量纲，范围 0..1
+extern YAW_PARAM float yaw_rate_ff_gain;   // 0.3（2026-12-25 正式/台架统一），无量纲，范围 0..1
 extern YAW_PARAM float yaw_rate_ff_lpf_hz; // 台架 38 Hz，正式版 200 Hz
 extern YAW_PARAM float yaw_rate_ff_max;    // 台架 7，正式版 5 rad/s，增益前限幅
 extern volatile float yaw_rate_ff_raw, yaw_rate_ff_filtered, yaw_rate_ff_output; // rad/s

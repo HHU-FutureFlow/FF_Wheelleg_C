@@ -1,6 +1,7 @@
 #include "robot_def.h"
 #if GIMBAL_BENCH
 #include "mouse_bench.h"
+#include "vision_target_tx.h"
 #include "gimbal_imu_tx.h"
 #include "bsp_can.h"
 #include "FreeRTOS.h"
@@ -29,7 +30,10 @@ extern volatile uint32_t rc_frame_seq;
 static CANInstance *mouse_can;
 static float yaw_total_cmd;
 static uint32_t last_frame_seq;
-static uint8_t link_ok, was_enabled;
+// 同一字节发布控制源，未接遥控时由自瞄接管。0x31B 第 7 字节区分累计量与速率。
+enum { BENCH_STOP, BENCH_MOUSE, BENCH_STICK, BENCH_VISION };
+static volatile uint8_t bench_source = BENCH_STOP; // 等待首份遥控在线状态快照
+static volatile float stick_pitch_rate;
 static uint8_t sw_en_armed, sw_en_stopped = 1;
 
 static float clampf_local(float v, float lim)
@@ -43,7 +47,17 @@ void MouseBenchInit(void)
     mouse_can = CANRegister(&cfg);
 }
 
-void MouseBenchUpdate(const RC_ctrl_t *rc, uint8_t online)
+uint8_t BenchOutputAllowed(void)
+{
+    return bench_source != BENCH_STOP;
+}
+
+uint8_t BenchVisionAllowed(void)
+{
+    return bench_source == BENCH_VISION;
+}
+
+void MouseBenchUpdate(const RC_ctrl_t *rc, uint8_t online, float yaw_rate, float pitch_rate)
 {
     // 左拨杆 switch_left 为使能：先见上挡解锁，中/下挡使能；上拨停止（沿用正式 SW 使能动作语义）。
     if (online)
@@ -58,10 +72,13 @@ void MouseBenchUpdate(const RC_ctrl_t *rc, uint8_t online)
             sw_en_stopped = 0u;
         }
     }
-    const uint8_t en_ready = online && !sw_en_stopped;
-    // 右拨杆 switch_right 为模式：下拨进鼠标控制，离开下拨退出鼠标出力。
-    const uint8_t enabled = mouse_bench_enable == 1u;
-    const uint8_t ok = enabled && en_ready && switch_is_down(rc->rc.switch_right);
+    const uint8_t ready = online && !sw_en_stopped &&
+        (switch_is_mid(rc->rc.switch_left) || switch_is_down(rc->rc.switch_left));
+    const uint8_t stick = ready && switch_is_mid(rc->rc.switch_right);
+    const uint8_t ok = ready && mouse_bench_enable == 1u && switch_is_down(rc->rc.switch_right);
+    const uint8_t vision = !online || (ready && switch_is_up(rc->rc.switch_right));
+    stick_pitch_rate = stick && isfinite(pitch_rate) ? pitch_rate : 0.f;
+    bench_source = vision ? BENCH_VISION : stick ? BENCH_STICK : ok ? BENCH_MOUSE : BENCH_STOP;
     mouse_sw_ready = ok;
     const uint32_t seq = rc_frame_seq;
     if (!ok)
@@ -72,38 +89,34 @@ void MouseBenchUpdate(const RC_ctrl_t *rc, uint8_t online)
         __set_PRIMASK(mask);
         yaw_total_cmd = 0.f;
         last_frame_seq = seq; // 对齐序号，重开时不把关闭期间旧帧当新输入
-        link_ok = 0;
     }
-    else
+    else if (seq != last_frame_seq)
     {
-        link_ok = 1;
-        if (seq != last_frame_seq)
-        {
-            last_frame_seq = seq;
-            // 角度守恒入账：新帧增量 × 灵敏度只累加一次，余量池后续原量放完。
-            const float dyaw = (float)mouse_yaw_dir * (float)rc->mouse.x * mouse_yaw_rad_per_count;
-            const float dpitch = (float)mouse_pitch_dir * (float)rc->mouse.y * mouse_pitch_rad_per_count;
-            if (isfinite(dyaw))
-                yaw_total_cmd += dyaw;
-            const float rem_max = fmaxf(0.f, mouse_pitch_rem_max);
-            uint32_t mask = __get_PRIMASK();
-            __disable_irq();
-            float rem = mouse_pitch_rem_angle + (isfinite(dpitch) ? dpitch : 0.f);
-            mouse_pitch_rem_angle = isfinite(rem) ? clampf_local(rem, rem_max) : 0.f;
-            __set_PRIMASK(mask);
-        }
+        last_frame_seq = seq;
+        // 角度守恒入账：新帧增量 × 灵敏度只累加一次，余量池后续原量放完。
+        const float dyaw = (float)mouse_yaw_dir * (float)rc->mouse.x * mouse_yaw_rad_per_count;
+        const float dpitch = (float)mouse_pitch_dir * (float)rc->mouse.y * mouse_pitch_rad_per_count;
+        if (isfinite(dyaw))
+            yaw_total_cmd += dyaw;
+        const float rem_max = fmaxf(0.f, mouse_pitch_rem_max);
+        uint32_t mask = __get_PRIMASK();
+        __disable_irq();
+        float rem = mouse_pitch_rem_angle + (isfinite(dpitch) ? dpitch : 0.f);
+        mouse_pitch_rem_angle = isfinite(rem) ? clampf_local(rem, rem_max) : 0.f;
+        __set_PRIMASK(mask);
     }
 
-    // 持续 200 Hz 发送累计目标角和有效位，对端即时跟随左/右拨杆切换而不依赖 EP bench_enable。
-    if ((enabled || was_enabled) && mouse_can)
+    // 200 Hz 发送当前源；退出手动时也发送无效帧，清除对端余量。
+    if (mouse_can)
     {
         uint8_t *p = mouse_can->tx_buff;
         static uint16_t seq_counter;
         const uint16_t seq16 = seq_counter++;
-        memcpy(p, &yaw_total_cmd, 4);
+        const float value = stick && isfinite(yaw_rate) ? yaw_rate : yaw_total_cmd;
+        memcpy(p, &value, 4);
         p[4] = (uint8_t)seq16;
         p[5] = (uint8_t)(seq16 >> 8);
-        p[6] = link_ok ? 1u : 0u;
+        p[6] = stick ? BENCH_STICK : ok ? BENCH_MOUSE : 0u;
         p[7] = 0u;
         taskENTER_CRITICAL();
         if (!GimbalImuCommandIsBusy() && HAL_CAN_GetTxMailboxesFreeLevel(&hcan1))
@@ -117,17 +130,23 @@ void MouseBenchUpdate(const RC_ctrl_t *rc, uint8_t online)
         }
         taskEXIT_CRITICAL();
     }
-    was_enabled = enabled;
 }
 
 uint8_t MouseBenchPitchActive(void)
 {
-    return link_ok;
+    const uint8_t source = bench_source;
+    return source == BENCH_MOUSE || source == BENCH_STICK;
 }
 
 float MouseBenchPitchStep(float dt, uint8_t run, uint8_t *active)
 {
-    const uint8_t on = run && link_ok && mouse_bench_enable == 1u;
+    const uint8_t source = bench_source;
+    if (run && source == BENCH_STICK && dt > 0.f)
+    {
+        *active = 1;
+        return stick_pitch_rate * dt;
+    }
+    const uint8_t on = run && source == BENCH_MOUSE && mouse_bench_enable == 1u;
     *active = on;
     if (!on || !(dt > 0.f))
     {

@@ -78,6 +78,13 @@ int main(void)
     assert(resolve(KEY(A),-PI/2).vx==1);
     assert(resolve(KEY(D),-PI/2).vx==-1);
     assert(resolve(0,-PI/2).wz<0 && !resolve(0,-PI/2).vx);
+    // 无按键跟随死区左右各 10°：±9° 不追，±12° 超出死区边界后满速（FOLLOW_MAX_WZ=4）追。
+    resolve(0,0);
+    assert(resolve(0,9*PI/180).wz==0 && resolve(0,-9*PI/180).wz==0);
+    assert(resolve(0,12*PI/180).wz==FOLLOW_MAX_WZ && resolve(0,-12*PI/180).wz==-FOLLOW_MAX_WZ);
+    // A/D 带键分支不加跟随死区，仍保持原对齐转向逻辑。
+    assert(resolve(KEY(A),0).wz>0 && resolve(KEY(D),0).wz<0);
+    resolve(0,0);
     assert(resolve(KEY(D),-PI/2).vx==-1);
     resolve(0,0);
     assert(resolve(KEY(D),PI/2).vx==1 && resolve(KEY(A),PI/2).vx==-1);

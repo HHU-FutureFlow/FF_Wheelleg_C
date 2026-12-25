@@ -24,18 +24,20 @@ volatile float pitch_target_angle = 0.0f;      // pitch 目标角度，rad（水
 PITCH_PARAM float pitch_zero_angle = -2.682f;
 PITCH_PARAM int8_t pitch_sign = -1;
 // 2026-12-22 IMU 双环实测配置。3 s 角度方波的 ±0.5° 时间达标率为 79.56%。
-PITCH_PARAM float pitch_angle_kp = GIMBAL_BENCH ? 17.0f : 10.0f;   // 台架 2026-12-25 鼠标定稿 17，正式原值 10
-PITCH_PARAM float pitch_angle_ki = GIMBAL_BENCH ? 0.2f : 0.0f;     // 台架定稿外环积分 0.2 消重力静差，正式原值 0
+// 2026-12-25 正弦台架：外环 Kp 17→40，两环 Ki 0.2/0.021→0。配合双前馈，
+// 2 s、1 s、0.5 s 的 P95 为 0.54°、0.27°、0.40°。正式遥控手感待实测。
+PITCH_PARAM float pitch_angle_kp = 40.0f;
+PITCH_PARAM float pitch_angle_ki = 0.0f;
 PITCH_PARAM float pitch_angle_kd = 0.0f;          // 角度环 Kd
-PITCH_PARAM float pitch_speed_kp = GIMBAL_BENCH ? 0.7f : 0.5f;     // 台架定稿 0.7，正式原值 0.5
-PITCH_PARAM float pitch_speed_ki = 0.021f;
+PITCH_PARAM float pitch_speed_kp = 0.7f;          // 速度环 Kp（台架定稿统一，原正式 0.5；勿超 ~0.8 防 47 Hz 共振）
+PITCH_PARAM float pitch_speed_ki = 0.0f;
 PITCH_PARAM float pitch_speed_kd = 0.0021f;
-PITCH_PARAM float pitch_angle_max_speed = GIMBAL_BENCH ? 3.0f : 2.0f; // 台架定稿外环限速 3.0 rad/s，正式原值 2.0
-#if GIMBAL_BENCH
+PITCH_PARAM float pitch_angle_max_speed = 3.0f;  // 外环限速 rad/s（台架定稿统一，原正式 2.0）
+/* 2026-12-25 用户确认：Pitch 限矩正式与台架统一为 7 N·m（原正式 2 N·m、台架 7 N·m）。
+ * 台架鼠标调参在该限矩下定稿；正式版 PITCH_PARAM 仍为 const，修改需重编译烧录。
+ * 机械端点截断与 PitchBrake 限位刹车逻辑不变，限矩只约束闭环+前馈总力矩。 */
 PITCH_PARAM float pitch_torque_max = 7.0f;
-#else
-PITCH_PARAM float pitch_torque_max = 2.0f; // N·m
-#endif
+
 
 /* 限位预警/刹车：停止距离 s_stop = v²/(2a) + |v|·T_delay，a=(T_brake−重力−摩擦)/J。
  * 预警线 x_warn = x_limit ∓ (v_max²/(2a) + v_max·T_delay + margin)。 */
@@ -69,7 +71,7 @@ static void PitchObserve(void)
     pitch_target_angle_deg = pitch_target_angle * PITCH_DEG_PER_RAD;
     pitch_speed_ref_deg = pitch_debug_speed_ref * PITCH_DEG_PER_RAD;
     pitch_angle_err_deg = pitch_debug_angle_err * PITCH_DEG_PER_RAD;
-    PitchAlignmentUpdate(bench_enable, pitch_encoder_online, pitch_target_angle_deg,
+    PitchAlignmentUpdate(BenchOutputAllowed(), pitch_encoder_online, pitch_target_angle_deg,
                          pitch_actual_angle_deg, pitch_actual_speed);
 }
 #endif
@@ -224,20 +226,22 @@ static float PitchBrake(float torque, float angle, float velocity, uint8_t brake
 }
 
 #if GIMBAL_BENCH
-// 上电自动回水平（仅台架上电一次）：到水平后保持出力，鼠标源或 bench_enable 接管后永久交权。
+// 上电自动回水平（仅台架上电一次）：到水平后保持出力，手动、视觉或测试源接管后交权。
 // 正常控制中 Yaw 手动重触发（yaw_home_trigger）不经过本状态机，Pitch 完全不受影响。
 static void PitchHomeBenchGate(uint8_t *permitted, AxisTestInput *test, uint8_t hw_ok,
                                float feedback, float feedback_rate, float angle)
 {
-    if (pitch_home_auto_enable != 1u || pitch_home_state == 3u || pitch_home_state == 4u)
-    {
-        if (pitch_home_state != 3u)
-            pitch_home_state = 4u;
-        return;
-    }
-    if (bench_enable == 1u || MouseBenchPitchActive())
+    if (pitch_home_state == 4u) return;
+    if (pitch_home_auto_enable != 1u || pitch_wave_enable || pitch_ramp_test ||
+        pitch_inertia_test || MouseBenchPitchActive() || PitchVisionActive())
     {
         pitch_home_state = 4u;
+        return;
+    }
+    // 回平失败且没有新来源时，不能追逐回平前记录的保持角。
+    if (pitch_home_state == 3u)
+    {
+        *permitted = 0;
         return;
     }
     const uint32_t now = HAL_GetTick();
@@ -260,7 +264,7 @@ static void PitchHomeBenchGate(uint8_t *permitted, AxisTestInput *test, uint8_t 
         }
         return;
     }
-    // state 1 回正转动 / state 2 水平保持：仅绕过 bench_enable/鼠标门控，其余硬件保护与原机械限位保留。
+    // state 1 回正转动 / state 2 水平保持：仍受拨杆停止约束，其余硬件保护与原机械限位保留。
     if (!hw_ok || !pitch_imu_online ||
         (pitch_home_state == 1u && now - ph_state_ms > pitch_home_timeout_ms))
     {
@@ -317,9 +321,10 @@ void GimbalPitchControl(void)
     pitch_actual_angle_deg = angle * 57.29577951f;
     const float velocity = (float)pitch_sign * raw_velocity;                // 同方向的速度，rad/s
 #if GIMBAL_BENCH
-    // 台架使能：波形/视觉源沿用 bench_enable；鼠标源由左使能+右下拨直接接管，无需 EP 写门控。
+    // 遥控在线时左上拨优先撤力，包括回平和板内波形。
     const uint8_t ready = PitchImuUpdate(1);
-    const uint8_t cmd_ok = ready && (bench_enable == 1u || MouseBenchPitchActive());
+    const uint8_t allowed = BenchOutputAllowed();
+    const uint8_t cmd_ok = ready && allowed;
     const float feedback = pitch_imu_angle, feedback_rate = pitch_imu_speed;
     pitch_encoder_online = online && isfinite(angle) && isfinite(velocity);
     pitch_encoder_raw_rad = raw_angle;
@@ -356,7 +361,10 @@ void GimbalPitchControl(void)
     pitch_actual_speed = velocity;
     AxisTestInput test = PitchTestUpdate(permitted, angle, velocity, feedback);
     permitted = permitted && test.mode != TEST_IDLE;
-    PitchHomeBenchGate(&permitted, &test, hw_ok, feedback, feedback_rate, angle);
+    if (allowed)
+        PitchHomeBenchGate(&permitted, &test, hw_ok, feedback, feedback_rate, angle);
+    else if (pitch_home_state == 1u || pitch_home_state == 2u)
+        pitch_home_state = 4u; // 停止后丢弃旧回平目标
 #endif
 #if !GIMBAL_BENCH
     uint8_t mouse_pitch_act = 0;
@@ -414,6 +422,8 @@ void GimbalPitchControl(void)
     pitch_speed_pid.Improve |= PID_DerivativeFilter;
 #endif
     float speed_ref = 0, torque = 0, ff_torque = 0;
+    // 仅有效的轨迹源提供导数。正式遥控和鼠标只更新角度目标。
+    float target_rate = NAN, target_acc = NAN;
     uint8_t brake = 0;
 #if GIMBAL_BENCH
     brake = test.brake;
@@ -459,6 +469,17 @@ void GimbalPitchControl(void)
             pitch_target_angle = fminf(pitch_limit_max + offset,
                                        fmaxf(pitch_limit_min + offset, pitch_target_angle));
             speed_ref = PIDCalculate(&pitch_angle_pid, feedback, pitch_target_angle);
+#if GIMBAL_BENCH
+            // 机械端点截断后原轨迹导数失效，同时禁止目标速度和加速度前馈。
+            if (test.mode != TEST_ANGLE || pitch_target_angle != test.value)
+                pitch_motion_valid = 0;
+            if (pitch_motion_valid)
+            {
+                target_rate = pitch_motion_rate;
+                target_acc = pitch_motion_acc;
+            }
+#endif
+            speed_ref = PitchRateFF(speed_ref, target_rate, max_speed);
         }
         const float filtered = PitchFilter(feedback_rate);
         torque = PIDCalculate(&pitch_speed_pid, filtered, speed_ref);
@@ -467,7 +488,7 @@ void GimbalPitchControl(void)
         pitch_pid_torque = torque;
 #endif
         // 重力看对地姿态，摩擦和保护看电机相对运动。纯编码器对照允许 IMU 离线。
-        ff_torque = PitchComp(pitch_imu_online ? pitch_imu_angle : angle, velocity, speed_ref);
+        ff_torque = PitchComp(pitch_imu_online ? pitch_imu_angle : angle, velocity, speed_ref, target_acc);
         torque += ff_torque;
     }
 
@@ -479,6 +500,10 @@ void GimbalPitchControl(void)
         return;
     }
     torque = PitchBrake(torque, angle, velocity, brake);
+#if GIMBAL_BENCH
+    PitchStatsUpdate(pitch_debug_angle_err * PITCH_DEG_PER_RAD, angle * PITCH_DEG_PER_RAD,
+                     pitch_limit_warn, pitch_limit_brake);
+#endif
     // 在电机原始坐标比较端点，避免 -2.12081 减零后舍入为 -0.5611899，漏掉下限。
     const float raw_upper = pitch_zero_angle + pitch_sign * pitch_limit_max;
     const float raw_lower = pitch_zero_angle + pitch_sign * pitch_limit_min;

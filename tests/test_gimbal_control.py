@@ -68,20 +68,25 @@ volatile float yaw_imu_angle_deg,yaw_imu_speed_filtered;
 #endif
 """
         if bench:
-            code += 'static int vision_ok;\nvolatile uint8_t bench_enable=0;\n'
+            code += 'static int vision_ok;\nstatic uint8_t output_ok=0;\n'
             if axis == 'yaw':
-                code += '#include "yaw_home.h"\nYawHomeCtrl_e YawHomeStep(uint8_t a,float b,float c,float d,uint8_t e,uint8_t f,float *t){(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)t;return YAW_HOME_CTRL_NORMAL;}\nuint8_t ChassisYawHomeKeyEdge(void){return 0;}\n'
-                code += 'uint8_t VisionBenchEnabled(void){return bench_enable;}\n'
-            code += ('uint8_t VisionPitchTarget(float *t){if(!vision_ok)return 0;*t=.04f;return 1;}\n' if axis=='pitch'
+                code += '#include "yaw_home.h"\nYawHomeCtrl_e YawHomeStep(uint8_t a,float b,float c,float d,uint8_t e,uint8_t f,float *t){(void)a;(void)b;(void)c;(void)d;(void)e;(void)f;(void)t;return YAW_HOME_CTRL_NORMAL;}\nvoid YawHomeStop(void){} uint8_t ChassisYawHomeKeyEdge(void){return 0;}\n'
+                code += 'uint8_t VisionBenchEnabled(void){return output_ok;}\n'
+            code += ('uint8_t VisionPitchMotion(float *t,float *v,float *a){if(!vision_ok)return 0;*t=.04f;*v=.5f;*a=-3.f;return 1;}\n' if axis=='pitch'
                      else '#include "vision_target_rx.h"\nstatic int ff_ok;\nuint8_t VisionYawTarget(float f,VisionYawCommand *t){*t=(VisionYawCommand){vision_ok?.04f:f,1.25f,-50.f,vision_ok&&ff_ok};return vision_ok;}\n')
             if axis == 'pitch':
-                code += 'static int mouse_pitch_on; float MouseBenchPitchStep(float dt, uint8_t run, uint8_t *a){(void)dt;(void)run;*a=(uint8_t)(mouse_pitch_on&&run);return 0.f;}\nuint8_t MouseBenchPitchActive(void){return (uint8_t)mouse_pitch_on;}\n'
+                code += 'uint8_t BenchOutputAllowed(void){return output_ok;} static int mouse_pitch_on; float MouseBenchPitchStep(float dt, uint8_t run, uint8_t *a){(void)dt;(void)run;*a=(uint8_t)(mouse_pitch_on&&run);return 0.f;}\nuint8_t MouseBenchPitchActive(void){return (uint8_t)mouse_pitch_on;}\n'
             else:
                 code += 'float MouseYawRxStep(float dt, uint8_t run, uint8_t *a){(void)dt;(void)run;*a=0;return 0.f;}\nuint8_t MouseYawLinkActive(void){return 0;}\n'
             code += '#include "gimbal_wave.c"\n#include "AX_ident.c"\n#include "AX_test.c"\n'
         code += r'''
 #include "AX_compensation.c"
 #include "gimbal_AX.c"
+#ifdef TEST_PITCH
+#define LocalComp(a,v,r) PitchComp(a,v,r,NAN)
+#else
+#define LocalComp(a,v,r) YawComp(a,v,r)
+#endif
 static int fresh=1;
 static float imu_pitch=0, bench_pitch_deg=0;
 static void step(void){
@@ -102,11 +107,11 @@ int main(void){
  m->measure.position=m->measure.total_position=yaw_zero_angle;
  m->measure.velocity=.1f;
  yaw_imu_angle=PI/3; yaw_imu_angle_deg=60; yaw_imu_speed=.9f; yaw_imu_speed_filtered=.3f;
- bench_enable=0; step(); assert(m->stop_flag==MOTOR_STOP);
- bench_enable=1; step();step();step();
+ output_ok=0; step(); assert(m->stop_flag==MOTOR_STOP);
+ output_ok=1; step();step();step();
  assert(m->stop_flag!=MOTOR_STOP && fabsf(yaw_target_angle-PI/3)<1e-5f);
  assert(fabsf(yaw_feedback_angle_deg-60)<1e-4f && fabsf(yaw_feedback_speed_deg-.3f*57.29578f)<1e-4f);
- bench_enable=0; step(); assert(yaw_angle_err_deg==0 && m->stop_flag==MOTOR_STOP);
+ output_ok=0; step(); assert(yaw_angle_err_deg==0 && m->stop_flag==MOTOR_STOP);
  yaw_imu_speed_filtered=0; m->measure.velocity=0;
 #endif
  // 台架解锁保持当前位置，正式版按最短偏角回正。两版都须跨车尾及 25 rad 量程边界。
@@ -118,7 +123,7 @@ int main(void){
     step();assert(yaw_position_valid && yaw_history_valid && yaw_net_turns==0);
     assert(fabsf(yaw_relative_angle-dir*PI/2)<1e-5f);
 #if GIMBAL_BENCH
-    yaw_imu_angle = dir*PI/2; yaw_imu_angle_deg = dir*90.f; yaw_imu_speed_filtered = 0; bench_enable=1;
+    yaw_imu_angle = dir*PI/2; yaw_imu_angle_deg = dir*90.f; yaw_imu_speed_filtered = 0; output_ok=1;
 #else
     stopped=0;remote=1;
     yaw_imu_angle=dir*(2*PI+.2f);
@@ -156,7 +161,7 @@ int main(void){
     assert(yaw_net_turns==dir*3 && fabsf(yaw_net_angle-dir*20)<1e-4f);
 #if GIMBAL_BENCH
     assert(fabsf(yaw_target_angle-dir*PI/2)<1e-4f);
-    bench_enable=0;
+    output_ok=0;
 #else
     assert(dir*yaw_target_angle>21);
 #endif
@@ -194,9 +199,9 @@ int main(void){
  for(int i=0;i<5;i++)step();
  assert(m->stop_flag==MOTOR_STOP);
  PITCH_FEEDBACK_TEST
- remote=0;rate=0;bench_enable=1;
+ remote=0;rate=0;output_ok=1;
  for(int i=0;i<5;i++)step();
- // 使能唯一门控为 bench_enable，无需 vision_enable；无视觉目标时保持当前反馈不撤力
+ // 无视觉目标时保持当前反馈不撤力
  assert(m->stop_flag!=MOTOR_STOP && fabsf(AX_target_angle)<1e-5f);
  vision_ok=1;step();step();step();
  assert(m->stop_flag!=MOTOR_STOP && fabsf(AX_target_angle-.04f)<1e-5f);
@@ -225,9 +230,20 @@ int main(void){
  AX_wave_enable=0;step();step();
  assert(m->stop_flag!=MOTOR_STOP && fabsf(AX_target_angle)<1e-4f);
  vision_ok=1;step();step();assert(fabsf(AX_target_angle-.04f)<1e-5f);
+#ifdef TEST_PITCH
+ assert(pitch_motion_valid && pitch_motion_rate==.5f && pitch_motion_acc==-3.f);
+#endif
  vision_ok=0;step();assert(m->stop_flag!=MOTOR_STOP); // 视觉丢失保持不撤力
- bench_enable=0;step();assert(m->stop_flag==MOTOR_STOP);
- bench_enable=1; AX_wave_loop=1; step();step();
+#ifdef TEST_PITCH
+ assert(!pitch_motion_valid && !pitch_motion_rate && !pitch_motion_acc);
+ const float held_pitch=pitch_target_angle;
+ bench_pitch_deg=2;step();assert(pitch_target_angle==held_pitch);bench_pitch_deg=0;
+#else
+ const float held_yaw=yaw_target_angle;
+ yaw_imu_angle=.02f;step();assert(yaw_target_angle==held_yaw);yaw_imu_angle=0;
+#endif
+ output_ok=0;step();assert(m->stop_flag==MOTOR_STOP);
+ output_ok=1; AX_wave_loop=1; step();step();
  // 单独验证补偿项前记录已整定的台架默认值，再置零隔离各项。
  CHECK_DEFAULTS
 #ifndef TEST_PITCH
@@ -274,14 +290,21 @@ int main(void){
  AX_ff_g_sin=AX_ff_g_cos=0;
 #else
 #ifdef TEST_PITCH
- assert(pitch_angle_kp==10 && pitch_speed_kp==.5f && pitch_speed_ki==.021f && pitch_speed_kd==.0021f);
- assert(pitch_angle_max_speed==2 && pitch_sign==-1 && pitch_zero_angle==-2.682f);
- assert(pitch_torque_max==2 && pitch_limit_min==-.56119f && pitch_limit_max==.62520f);
+ assert(pitch_angle_kp==40 && pitch_angle_ki==0 && pitch_speed_kp==.7f && pitch_speed_ki==0 && pitch_speed_kd==.0021f);
+ assert(pitch_angle_max_speed==3 && pitch_sign==-1 && pitch_zero_angle==-2.682f);
+ assert(pitch_torque_max==7 && pitch_limit_min==-.56119f && pitch_limit_max==.62520f);
  assert(pitch_ff_inertia==0 && pitch_brake_inertia==.0118f && pitch_brake_load==.47f);
- assert(pitch_ff_g_cos==-.15f && pitch_ff_g_sin==-.15f && pitch_ff_friction==.255f);
+ assert(pitch_ff_g_cos==-.26f && pitch_ff_g_sin==-.10f && pitch_ff_friction==.255f);
+ assert(pitch_rate_ff_gain==1.09f && pitch_target_inertia==.0118f);
+ assert(PitchRateFF(.3f,NAN,3)==.3f);
+ assert(fabsf(PitchRateFF(.3f,1,3)-1.39f)<1e-5f);
+ assert(PitchRateFF(1,3,3)==3 && PitchRateFF(-1,-3,3)==-3);
+ assert(fabsf(PitchComp(0,0,0,10)+.142f)<1e-5f);
+ assert(fabsf(PitchComp(0,0,0,NAN)+.26f)<1e-5f);
+ PitchCompReset();
  stopped=0;rate=0;imu_pitch=8;
  step();assert(pitch_target_angle==0 && m->stop_flag==MOTOR_STOP);
- step();assert(m->pid_ref>0 && m->pid_ref<=2);
+ step();assert(m->pid_ref>0 && m->pid_ref<=pitch_torque_max);
  fresh=0;tick+=10;step();assert(m->stop_flag==MOTOR_STOP);
  fresh=1;imu_pitch=12;step();step();assert(fabsf(pitch_target_angle-12*PI/180)<1e-5f);
  remote=0;step();remote=1;imu_pitch=-4;step();step();
@@ -289,7 +312,7 @@ int main(void){
  for(int dir=-1;dir<=1;dir+=2){
     m->measure.total_position=dir>0?-3.3072f:-2.12081f;
     m->measure.velocity=-dir*.5f;step();
-    assert(pitch_limit_brake && dir*m->pid_ref>0 && fabsf(m->pid_ref)<=2);
+    assert(pitch_limit_brake && dir*m->pid_ref>0 && fabsf(m->pid_ref)<=pitch_torque_max);
     m->measure.velocity=0;rate=dir;step();
     assert(dir*m->pid_ref>=0); // 到端点后不得继续外推
     rate=-dir;
@@ -311,16 +334,16 @@ int main(void){
 #endif
 #if GIMBAL_BENCH
  NAMECompReset();
- assert(NAMEComp(.1f,.2f,.5f)==0);
+ assert(LocalComp(.1f,.2f,.5f)==0);
  AX_reverse_torque=.2f;
- assert(fabsf(NAMEComp(0,0,-.5f)+.2f)<1e-5f);
+ assert(fabsf(LocalComp(0,0,-.5f)+.2f)<1e-5f);
  AX_reverse_torque=0; AX_brake_gain=.5f;
- assert(fabsf(NAMEComp(0,1,0)+.5f)<1e-5f);
+ assert(fabsf(LocalComp(0,1,0)+.5f)<1e-5f);
  AX_brake_extra_max=.1f;
- assert(fabsf(NAMEComp(0,1,0)+.1f)<1e-5f);
+ assert(fabsf(LocalComp(0,1,0)+.1f)<1e-5f);
  AX_brake_extra_max=AX_brake_gain=0;
  AX_ff_inertia=.01f;NAMECompReset();
- assert(NAMEComp(0,0,1)>0);
+ assert(LocalComp(0,0,1)>0);
  AX_ff_inertia=0; NAMECompReset();
  AX_wave_enable=1; AX_wave_type=1; AX_wave_loop=0;
  AX_wave_speed_amp=0.4f; AX_wave_angle_amp=0.15f;
@@ -349,7 +372,7 @@ int main(void){
  assert(yaw_speed_ref==5 && yaw_rate_ff_output>0);
  yaw_wave_angle_amp=.15f; yaw_speed_max=50;
 #endif
- bench_enable=0;step();assert(!AX_wave_running && m->stop_flag==MOTOR_STOP);
+ output_ok=0;step();assert(!AX_wave_running && m->stop_flag==MOTOR_STOP);
 #ifndef TEST_PITCH
  assert(!yaw_rate_ff_output); yaw_rate_ff_enable=0;
 #endif
@@ -365,7 +388,7 @@ int main(void){
 #endif
     step();
  }
- bench_enable=1; AX_wave_loop=1; AX_wave_angle_amp=0.15f;
+ output_ok=1; AX_wave_loop=1; AX_wave_angle_amp=0.15f;
  step();step();step();
  assert(fabsf(AX_target_angle-CENTER-0.15f)<1e-4f);
  AX_wave_period=0;step();assert(m->stop_flag==MOTOR_STOP);
@@ -374,16 +397,16 @@ int main(void){
  AX_wave_type=0;step();step();step();assert(AX_wave_running);
  AX_wave_enable=0;step();step();assert(!AX_wave_running && m->stop_flag!=MOTOR_STOP);
  NAMECompReset();
- assert(NAMEComp(.1f,.2f,.5f)==0);
+ assert(LocalComp(.1f,.2f,.5f)==0);
  AX_reverse_torque=.2f;
- assert(fabsf(NAMEComp(0,0,-.5f)+.2f)<1e-5f);
+ assert(fabsf(LocalComp(0,0,-.5f)+.2f)<1e-5f);
  AX_reverse_torque=0; AX_brake_gain=.5f;
- assert(fabsf(NAMEComp(0,1,0)+.5f)<1e-5f);
+ assert(fabsf(LocalComp(0,1,0)+.5f)<1e-5f);
  AX_brake_extra_max=.1f;
- assert(fabsf(NAMEComp(0,1,0)+.1f)<1e-5f);
+ assert(fabsf(LocalComp(0,1,0)+.1f)<1e-5f);
  AX_brake_extra_max=AX_brake_gain=0;
  AX_ff_inertia=.01f;NAMECompReset();
- assert(NAMEComp(0,0,1)>0);
+ assert(LocalComp(0,0,1)>0);
  AX_ff_inertia=0; NAMECompReset();
  AX_wave_enable=1; AX_wave_type=1;
  AX_wave_loop=0; AX_wave_speed_amp=1;
@@ -400,28 +423,53 @@ int main(void){
         code = code.replace('CENTER','0.1f' if axis=='pitch' else '15.0f')
         code = code.replace('SPEED_REF','pitch_debug_speed_ref' if axis=='pitch' else 'yaw_speed_ref')
         code = code.replace('PITCH_FEEDBACK_TEST', r"""
- assert(!bench_enable && !pitch_wave_enable && pitch_wave_loop==1 && pitch_wave_type==0);
+ assert(!output_ok && !pitch_wave_enable && pitch_wave_loop==1 && pitch_wave_type==0);
+ assert(!pitch_wave_stop_s && pitch_rate_ff_gain==1.09f && pitch_target_inertia==.0118f);
+ pitch_wave_enable=1; pitch_wave_stop_s=3;
+ PitchTestUpdate(1,0,0,.02f); assert(!pitch_motion_valid && !pitch_motion_rate);
+ tick+=250; PitchTestUpdate(1,0,0,.02f);
+ assert(pitch_motion_valid && fabsf(pitch_motion_acc+5.92176f)<.001f);
+ pitch_target_inertia=.01f;
+ assert(fabsf(PitchComp(0,0,0,pitch_motion_acc)-(-.26f-.0592176f))<.0001f);
+ pitch_target_inertia=.0118f; PitchCompReset();
+ PitchStatsUpdate(9,0,1,1); assert(!pitch_stats.count);
+ tick+=1000; PitchTestUpdate(1,0,0,.02f);
+ for(int i=0;i<19;i++) PitchStatsUpdate(-.5f,-2,0,0);
+ PitchStatsUpdate(2.f,3,1,1);
+ tick+=1000; PitchTestUpdate(1,0,0,.02f);
+ PitchStatsUpdate(9,0,1,1);
+ assert(pitch_stats.done && pitch_stats.count==20 && pitch_stats.p95==.5f);
+ assert(fabsf(pitch_stats.rms-sqrtf(8.75f/20.f))<1e-5f && pitch_stats.peak==2);
+ assert(pitch_stats.min_angle==-2 && pitch_stats.max_angle==3);
+ assert(pitch_stats.warns==1 && pitch_stats.brakes==1);
+ assert(pitch_wave_value>.02f && pitch_wave_value<.17f);
+ tick+=750; PitchTestUpdate(1,0,0,.02f);
+ assert(pitch_wave_settled && pitch_wave_value==.02f && !pitch_motion_acc && !pitch_motion_rate);
+ pitch_wave_stop_s=0; pitch_wave_enable=0; PitchTestUpdate(0,0,0,0);
+ assert(!pitch_wave_settled && !pitch_motion_valid);
  assert(pitch_wave_speed_amp==.3f && pitch_wave_angle_amp==.15f && pitch_wave_period==1);
- assert(pitch_angle_kp==17 && pitch_angle_ki==.2f && !pitch_angle_kd && pitch_angle_max_speed==3);
- assert(pitch_speed_kp==.7f && pitch_speed_ki==.021f && pitch_speed_kd==.0021f);
+ assert(pitch_angle_kp==40 && pitch_angle_ki==0 && !pitch_angle_kd && pitch_angle_max_speed==3);
+ assert(pitch_speed_kp==.7f && pitch_speed_ki==0 && pitch_speed_kd==.0021f);
  assert(pitch_speed_i_max==2 && pitch_speed_d_tau==.001f);
- assert(pitch_ff_enable && pitch_ff_g_sin==.11f && pitch_ff_g_cos==.11f && pitch_ff_friction==.255f);
- assert(fabsf(PitchComp(0,0,.3f)-.365f)<1e-5f); // 台架定稿 g_cos=0.11 + friction 0.255 = 0.365
+ assert(pitch_ff_enable && pitch_ff_g_sin==-.10f && pitch_ff_g_cos==-.26f && pitch_ff_friction==.255f);
+ assert(fabsf(PitchComp(0,0,.3f,NAN)+.005f)<1e-5f);
  PitchCompReset();
  assert(pitch_sign==-1 && pitch_imu_sign==-1);
  fresh=0; tick+=20; step(); assert(!pitch_imu_online);
- // 唯一门控为 bench_enable：IMU 离线仅撤力但不清零 bench_enable，恢复后自动接回
- bench_enable=1; step(); assert(bench_enable==1 && m->stop_flag==MOTOR_STOP);
+ // 停止不能被回平覆盖。测试从回平中断转入正常来源。
+ pitch_home_state=1; step(); assert(m->stop_flag==MOTOR_STOP && pitch_home_state==4);
+ // IMU 离线撤力，恢复后自动接回
+ output_ok=1; step(); assert(output_ok==1 && m->stop_flag==MOTOR_STOP);
  fresh=1; bench_pitch_deg=5; PitchImuPublish(-5,0,1); step(); step();
  assert(pitch_imu_online && m->stop_flag!=MOTOR_STOP);
  assert(fabsf(PitchImuPublish(-5,-.2f,1)-5)<.001f);
- bench_enable=0; bench_pitch_deg=5;
+ output_ok=0; bench_pitch_deg=5;
  for(int i=0;i<160;i++){PitchImuPublish(-5,0,1);step();}
  assert(pitch_align_valid && fabsf(pitch_plot_imu_deg)<.001f);
  bench_pitch_deg=5; pitch_imu_zero_deg=2; PitchImuPublish(-5,0,1); step(); assert(fabsf(pitch_imu_angle_deg-7)<1e-3f);
  pitch_imu_zero_deg=0; PitchImuPublish(-5,0,1); step();
  // 固定 IMU 反馈：无视觉目标时目标保持当前 IMU 角
- bench_enable=1; bench_pitch_deg=10;
+ output_ok=1; bench_pitch_deg=10;
  for(int i=0;i<5;i++)step();
  assert(m->stop_flag!=MOTOR_STOP && fabsf(pitch_target_angle-10/PITCH_DEG_PER_RAD)<1e-4f);
  assert(fabsf(pitch_feedback_angle_deg-10)<1e-3f);
@@ -433,10 +481,10 @@ int main(void){
     assert(pitch_limit_brake && m->pid_ref*dir>0);
  }
  m->measure.total_position=pitch_zero_angle; m->measure.velocity=0;
- fresh=0; tick+=20; step(); assert(!pitch_imu_online && bench_enable==1 && m->stop_flag==MOTOR_STOP);
+ fresh=0; tick+=20; step(); assert(!pitch_imu_online && output_ok==1 && m->stop_flag==MOTOR_STOP);
  fresh=1; PitchImuPublish(0,0,1); step(); step(); assert(pitch_imu_online && m->stop_flag!=MOTOR_STOP);
  assert(isnan(PitchImuPublish(NAN,0,1)));
- bench_enable=0; step(); assert(m->stop_flag==MOTOR_STOP);
+ output_ok=0; step(); assert(m->stop_flag==MOTOR_STOP);
 """ if axis=='pitch' else '')
         code = code.replace('BRAKE_TEST', """
  for(int dir=-1;dir<=1;dir+=2){

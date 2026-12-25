@@ -113,13 +113,7 @@ endif ()
 add_executable(${PROJECT_NAME}  ${SOURCES} ${ASM_SOURCES} ${LINKER_SCRIPT})
 set_target_properties(${PROJECT_NAME} PROPERTIES SUFFIX ".elf")
 set(BENCH_TARGET "Chassis" CACHE STRING "Gimbal, Chassis or Recovery")
-# 仅共享 IMU 与闭环补偿，不链接台架激励、辨识或 EP 启停入口。
-if(NOT WHEELLEG_DEBUG_MODE OR BENCH_TARGET STREQUAL "Gimbal")
-    target_sources(basic_framework PRIVATE
-        application/debug_mode/yaw_compensation.c
-        application/debug_mode/gimbal_imu_rx.c
-    )
-endif()
+# 正式与台架共用的模块放在正式业务目录经 GLOB 自动编译；debug_mode/ 仅保留纯台架测试代码。
 if(WHEELLEG_DEBUG_MODE)
     if(BENCH_TARGET STREQUAL "Recovery")
         target_compile_options(basic_framework PRIVATE -fno-fast-math)
@@ -148,7 +142,6 @@ if(WHEELLEG_DEBUG_MODE)
         message(FATAL_ERROR "Unsupported bench target for this board")
     endif()
 endif()
-target_sources(basic_framework PRIVATE application/debug_mode/recovery_path.c)
 target_link_libraries(basic_framework ${DSP_NAME} m) # link DSP lib and math lib
 
 add_custom_command(

@@ -6,6 +6,9 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 tx = root / "gimbal/application/debug_mode"
 rx = root / "chassis/application/debug_mode"
+# gimbal_imu_tx/rx 已按 debug_mode 边界规范迁至正式目录，本脚本编译源从正式目录取
+tx_mod = root / "gimbal/application/gimbal"
+rx_mod = root / "chassis/application/gimbal"
 
 stub = r"""
 #pragma once
@@ -155,8 +158,8 @@ if __name__ == "__main__":
                                       lib[start:lib.index("}", lib.index("static inline float WrapPi("))+1], encoding="utf8")
         (d / "bsp_can.h").write_text(stub, encoding="utf8")
         (d / "main.c").write_text(main, encoding="utf8")
-        subprocess.run(["gcc", "-std=c11", "-DGIMBAL_BENCH=1", "-Wall", "-Werror", "-I.", "-I"+str(tx), "-I"+str(rx), "-I"+str(rx.parent / "gimbal"),
-                        "main.c", tx / "gimbal_imu_tx.c", rx / "gimbal_imu_rx.c", rx / "yaw_alignment.c", "-lm",
+        subprocess.run(["gcc", "-std=c11", "-DGIMBAL_BENCH=1", "-Wall", "-Werror", "-I.", "-I"+str(tx), "-I"+str(rx), "-I"+str(tx_mod), "-I"+str(rx_mod),
+                        "main.c", tx_mod / "gimbal_imu_tx.c", rx_mod / "gimbal_imu_rx.c", rx / "yaw_alignment.c", "-lm",
                         "-o", "main.exe"], cwd=d, check=True)
         subprocess.run([d / "main.exe"], cwd=d, check=True)
         print("0x315 codec, wrap, drops, timeout, recovery and Yaw alignment OK")

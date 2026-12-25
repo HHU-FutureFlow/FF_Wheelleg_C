@@ -26,12 +26,13 @@ volatile uint32_t yaw_home_timeout_ms = 5000u;
 volatile uint8_t yaw_home_state = 0;
 volatile uint8_t yaw_home_fault = 0;
 
+// 执行顺序 S_IDLE(0) → S_TURN(2) → S_ALIGN(1) → S_DONE(3)；数值保持兼容，S_FAULT(4) 保留不再进入。
 enum { S_IDLE = 0, S_ALIGN = 1, S_TURN = 2, S_DONE = 3, S_FAULT = 4 };
 
 static CANInstance *zero_can;
 static uint32_t state_ms, last_step_ms, last_tx_ms, still_ms;
 static uint16_t tx_seq;
-static float align_target_deg, align_send_ms, ramp_dest, target_angle, abs_rel0;
+static float align_target_deg, align_send_ms, ramp_dest, target_angle;
 
 static float wrap_pi_local(float a)
 {
@@ -70,12 +71,20 @@ void YawHomeInit(void)
     zero_can = CANRegister(&cfg);
 }
 
+void YawHomeStop(void)
+{
+    yaw_home_trigger = 0;
+    // 拨杆撤力等中断直接放弃在途回正并交还正常控制，不残留撤力锁死状态；故障观测标志保持不变。
+    if (yaw_home_state == S_ALIGN || yaw_home_state == S_TURN) yaw_home_state = S_DONE;
+    state_ms = HAL_GetTick();
+    still_ms = 0;
+}
+
 static YawHomeCtrl_e EnterTurning(uint32_t now, float feedback, float rel_enc_rad)
 {
-    // 目标=当前反馈-当前编码器偏角，使回正后精确落在编码器零位；差值在 ±π 内为最短路径。
+    // 目标=当前反馈-当前编码器偏角，使电机先回到编码器零位（机头零位）；差值在 ±π 内为最短路径。
     ramp_dest = feedback - wrap_pi_local(rel_enc_rad);
     target_angle = feedback;
-    abs_rel0 = fabsf(rel_enc_rad);
     still_ms = 0;
     state_ms = now;
     last_step_ms = now;
@@ -84,10 +93,12 @@ static YawHomeCtrl_e EnterTurning(uint32_t now, float feedback, float rel_enc_ra
     return YAW_HOME_CTRL_DRIVE;
 }
 
-static void EnterFault(void)
+static YawHomeCtrl_e AbandonToNormal(void)
 {
-    yaw_home_state = S_FAULT;
+    // 超时/反馈丢失只放弃本次回正并交还正常控制，fault 仅作观测，不进永久撤力锁死。
+    yaw_home_state = S_DONE;
     yaw_home_fault = 1;
+    return YAW_HOME_CTRL_NORMAL;
 }
 
 static YawHomeCtrl_e StartAlign(uint32_t now, float feedback, float rel_enc_rad)
@@ -124,6 +135,7 @@ YawHomeCtrl_e YawHomeStep(uint8_t feedback_ok, float feedback, float rel_enc_rad
     const uint8_t req = home_key_edge || ep_req;
 
     // 手动重触发：仅 DONE/FAULT/IDLE 接受；默认要求 Yaw 已使能，首次上电自动流程不受影响。
+    // 重触发与上电一致走完整「电机回编码器零位 → 重写 IMU yaw 零点偏置」流程。
     if (req && (yaw_home_state == S_DONE || yaw_home_state == S_FAULT || yaw_home_state == S_IDLE))
     {
         if (feedback_ok && (!yaw_home_need_enable || bench_enable_on))
@@ -142,16 +154,14 @@ YawHomeCtrl_e YawHomeStep(uint8_t feedback_ok, float feedback, float rel_enc_rad
         if (!feedback_ok)
             state_ms = now;
         else if (now - state_ms >= 100u)
-            return StartAlign(now, feedback, rel_enc_rad);
+            return EnterTurning(now, feedback, rel_enc_rad);
         return YAW_HOME_CTRL_HOLD_OFF;
 
     case S_ALIGN:
     {
+        // 电机已回编码器零位后装载偏置：把 IMU yaw 零点重定位到当前编码器偏角（≈0）；装载窗口短暂 HOLD_OFF 避免角度环追赶斜坡偏置。
         if (!feedback_ok || now - state_ms > 5000u)
-        {
-            EnterFault();
-            return YAW_HOME_CTRL_HOLD_OFF;
-        }
+            return AbandonToNormal();
         align_target_deg = wrap_pi_local(rel_enc_rad) * RAD2DEG;
         const uint32_t elapsed = now - state_ms;
         if (elapsed < (uint32_t)align_send_ms)
@@ -172,18 +182,16 @@ YawHomeCtrl_e YawHomeStep(uint8_t feedback_ok, float feedback, float rel_enc_rad
             }
             return YAW_HOME_CTRL_HOLD_OFF;
         }
-        return EnterTurning(now, feedback, rel_enc_rad);
+        yaw_home_state = S_DONE;
+        yaw_home_fault = 0;
+        return YAW_HOME_CTRL_NORMAL;
     }
 
     case S_TURN:
     {
-        if (!feedback_ok || now - state_ms > yaw_home_timeout_ms ||
-            fabsf(rel_enc_rad) > abs_rel0 + 0.25f)
-        {
-            // 反馈丢失、超时或偏离机头方向反而增大超过 0.25 rad（约 14°）判异常撤力。
-            EnterFault();
-            return YAW_HOME_CTRL_HOLD_OFF;
-        }
+        // 去掉原 0.25 rad 反增保护：手动拨动或外力干扰不判故障，仅超时/反馈丢失放弃回正交权。
+        if (!feedback_ok || now - state_ms > yaw_home_timeout_ms)
+            return AbandonToNormal();
         float speed = yaw_home_speed;
         if (!isfinite(speed)) speed = 1.5f;
         if (speed < 0.05f) speed = 0.05f;
@@ -202,16 +210,9 @@ YawHomeCtrl_e YawHomeStep(uint8_t feedback_ok, float feedback, float rel_enc_rad
             still_ms = 0;
 
         if (still_ms >= yaw_home_settle_ms)
-        {
-            yaw_home_state = S_DONE;
-            yaw_home_fault = 0;
-            return YAW_HOME_CTRL_NORMAL;
-        }
+            return StartAlign(now, feedback, rel_enc_rad);
         return YAW_HOME_CTRL_DRIVE;
     }
-
-    case S_FAULT:
-        return YAW_HOME_CTRL_HOLD_OFF;
 
     case S_DONE:
     default:

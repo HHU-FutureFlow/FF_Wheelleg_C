@@ -1,5 +1,5 @@
 #pragma once
-#include "../debug_mode/recovery_path.h"
+#include "recovery_path.h"
 
 #define REC_TORQUE_LIMIT 30.0f // N·m，仅贴地收腿与反向释放
 extern RecoveryLeg rec_actual[2]; // 左右世界系观测，正式与台架共用

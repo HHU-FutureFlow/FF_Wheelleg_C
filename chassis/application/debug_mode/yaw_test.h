@@ -3,7 +3,7 @@
 #include "axis_test.h"
 #include "yaw_ident.h"
 #include "vision_target_rx.h"
-// wave_enable 非使能门控：云台板 bench_enable=1 时，本板 wave_enable=1 选本板目标波形，0 选视觉目标。
+// 本轴 wave_enable=1 选板内波形，优先于手动和视觉。左上拨始终撤力。
 // i_max 为积分输出限制，d_tau 为微分滤波时间常数 s，0 旁路。
 extern volatile uint8_t yaw_wave_enable;
 extern volatile uint8_t yaw_wave_type;

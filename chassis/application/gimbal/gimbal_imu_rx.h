@@ -2,7 +2,7 @@
 #include <stdint.h>
 #include "yaw_params.h"
 
-// 台架固定 IMU 双环反馈。
+// 云台 IMU 航向反馈（0x315 接收），正式版与台架共用。
 
 // 20 ms 无新帧离线，读数保留末值，恢复首帧重新建立连续角。
 #define GIMBAL_IMU_TIMEOUT_MS 20u

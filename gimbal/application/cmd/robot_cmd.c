@@ -587,8 +587,8 @@ static void ChassisControlSet(void)
     RemoteStopSwitch(&rc_input, rc_online);
     RemoteChassisSet(&rc_input, rc_online);
 #if GIMBAL_BENCH
-    // 台架鼠标源只消费这份已快照的位移；门控在模块内由左使能+右下拨直接判定，无需 EP bench_enable。
-    MouseBenchUpdate(&rc_input, rc_online);
+    // 同一份 DT7 快照。摇杆复用 RemoteChassisSet 的方向、死区与速率上限。
+    MouseBenchUpdate(&rc_input, rc_online, chassis_cmd_send.yaw_speed_ref, gimbal_cmd_send.pitch);
 #endif
 #elif WHEELLEG_REMOTE_HAS_VT02
     const uint8_t rc_online = 0u;

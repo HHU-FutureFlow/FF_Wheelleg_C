@@ -75,7 +75,7 @@ void SPProtocolSend(const float q[4], float yaw, float yaw_rate, float pitch, fl
     static SPFeedback slots[2];
     static unsigned slot;
     SPFeedback *t = &slots[slot];
-    *t = (SPFeedback){.head = {'S','P'}, .mode = bench_enable == 1 ? 1 : 0,
+    *t = (SPFeedback){.head = {'S','P'}, .mode = BenchVisionAllowed(),
                       .yaw = yaw, .yaw_vel = yaw_rate, .pitch = pitch,
                       .pitch_vel = pitch_rate, .bullet_speed = sp_bullet_speed};
     memcpy(t->q, q, sizeof(t->q));

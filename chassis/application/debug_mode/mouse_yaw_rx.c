@@ -16,7 +16,7 @@ volatile float mouse_yaw_rem_angle = 0.f;
 
 typedef struct
 {
-    float acc;      // 云台侧本次激活以来累计的目标角增量（rad），重发不重复累加
+    float acc;      // 0x31B 模式 1 为鼠标累计角 rad，2 为摇杆角速度 rad/s
     uint32_t tick;
     uint8_t valid, received;
 } MouseYawRxFrame;
@@ -37,7 +37,8 @@ static void ReceiveMouseYaw(CANInstance *can)
     __disable_irq();
     rx_frame.acc = acc;
     rx_frame.tick = HAL_GetTick();
-    rx_frame.valid = can->rx_buff[6] != 0;
+    const uint8_t mode = can->rx_buff[6];
+    rx_frame.valid = mode == 1u || (mode == 2u && fabsf(acc) <= 1.f) ? mode : 0u;
     rx_frame.received = 1;
     __set_PRIMASK(mask);
 }
@@ -81,7 +82,13 @@ float MouseYawRxStep(float dt, uint8_t run, uint8_t *active)
     __disable_irq();
     float rem = mouse_yaw_rem_angle;
     float step = 0.f;
-    if (!on || !(dt > 0.f))
+    if (on && s.valid == 2u && dt > 0.f)
+    {
+        rem = 0.f;
+        prev_on = 0;
+        step = s.acc * dt;
+    }
+    else if (!on || !(dt > 0.f))
     {
         rem = 0.f;
         consumed_acc = s.acc;

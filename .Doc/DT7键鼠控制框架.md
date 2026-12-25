@@ -30,7 +30,7 @@
 
 两板 robot_def.h 的 WHEELLEG_REMOTE_MODE 默认 WHEELLEG_REMOTE_DBUS。SBUS 对照构建可向两板分别传 -DWHEELLEG_REMOTE_MODE=WHEELLEG_REMOTE_SBUS。python tests/test_command.py 复用实际 DBUS 解包和 CAN 分帧校验，覆盖模拟拨杆、键位、换向、跟随、档位及停车。
 
-[跟随初值](../chassis/application/chassis/chassis_follow.h) 为 10° 移动窗口、2° 到位、2 rad/s 航向变化上限。窗口内采用半余弦，5° 时为一半，10° 边界为零，实际输出还受原有 0.02 m/s 死区影响。[底盘键鼠初值](../chassis/application/chassis/robot_keyboard.h) 和鼠标灵敏度均待实测。未验证真实 DT7 键位、方向和传输节拍。暂不实现空格跳跃、上台阶键、朝向锁定、非跟随模式及发射控制。
+[跟随初值](../chassis/application/chassis/chassis_follow.h) 为 10° 移动窗口、2° 到位；2026-12-25 起航向目标角速度上限 `FOLLOW_MAX_WZ` 由 2 提至 **4 rad/s**，无按键跟随云台偏角增加 **左右各 10° 死区**（`FOLLOW_DEADZONE_RAD`，超出后扣除死区边界连续起追；A/D 带键分支不加此死区），且普通转向 `dyaw_target` 同步给 `turn_speed`（原置 0，避免 LQR dyaw 通道自刹，`chassis.c`）。窗口内采用半余弦，5° 时为一半，10° 边界为零，实际输出还受原有 0.02 m/s 死区影响。[底盘键鼠初值](../chassis/application/chassis/robot_keyboard.h) 和鼠标灵敏度均待实测。未验证真实 DT7 键位、方向和传输节拍。暂不实现空格跳跃、上台阶键、朝向锁定、非跟随模式及发射控制。
 
 - 2026-12-23 Codex 将两板默认输入切换为 DBUS。
 

@@ -9,8 +9,8 @@ YAW_PARAM float yaw_vision_vel_gain = 1.16f; // 2026-12-23 双前馈验收 95.59
 YAW_PARAM float yaw_vision_inertia = .0003f; // 0.007→0.0003，经验前馈系数
 #endif
 YAW_PARAM uint8_t yaw_rate_ff_enable = 1;
-// 2026-12-25 鼠标台架实测 0.3 避免大幅转向急停前馈过冲抖动，正式固件仍为 .39f。
-YAW_PARAM float yaw_rate_ff_gain = GIMBAL_BENCH ? 0.3f : .39f;
+// 2026-12-25 鼠标台架实测 0.3 避免大幅转向急停前馈过冲抖动；用户确认正式/台架统一为 0.3（原正式 .39）。
+YAW_PARAM float yaw_rate_ff_gain = 0.3f;
 YAW_PARAM float yaw_rate_ff_lpf_hz = GIMBAL_BENCH ? 38.f : 200.f; // 台架失配回退和板内波形共用
 YAW_PARAM float yaw_rate_ff_max = GIMBAL_BENCH ? 7.f : 5.f;
 volatile float yaw_rate_ff_raw, yaw_rate_ff_filtered, yaw_rate_ff_output;

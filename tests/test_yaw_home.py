@@ -98,8 +98,9 @@ static float Unwrap0x315(float out_deg){
 }
 
 static void reset_all(void){
+    yaw_home_state = yaw_home_fault = yaw_home_trigger = 0;
     state_ms = 0; last_step_ms = 0; last_tx_ms = 0; still_ms = 0; tx_seq = 0;
-    align_target_deg = 0; align_send_ms = 0; ramp_dest = 0; target_angle = 0; abs_rel0 = 0;
+    align_target_deg = 0; align_send_ms = 0; ramp_dest = 0; target_angle = 0;
     tracking = 0;
     memset((void *)&cmd_rx, 0, sizeof(cmd_rx));
     imu_zero_rx_count = 0;
@@ -137,51 +138,90 @@ static void fresh_boot(float init_theta){
 }
 
 int main(void){
-    // 1. 上电初始偏 +0.6 rad（约 34°）→ 自动装载并回正到编码器零位
+    // 0. YawHomeStop：转动中取消直接放弃回正交还正常控制（S_DONE），丢弃未消费触发
+    fresh_boot(.6f);
+    for(int i=0;i<1000 && yaw_home_state!=2;i++) sim_step(1,0);
+    assert(yaw_home_state==2);
+    yaw_home_trigger=1;YawHomeStop();
+    assert(yaw_home_state==3 && !yaw_home_trigger);
+    float out_t = 0.f;
+    assert(YawHomeStep(1, sim_fb, sim_theta, 0.f, 1, 0, &out_t) == YAW_HOME_CTRL_NORMAL);
+
+    // 1. 上电初始偏 +0.6 rad（约 34°）→ 先电机回编码器零位(S_TURN=2) 再重写偏置(S_ALIGN=1) 最后交权(S_DONE=3)
     fresh_boot(0.6f);
-    int saw_align = 0, saw_turn = 0, turn_steps = 0;
+    int saw_turn = 0, saw_align = 0, align_after_turn = 0, turn_steps = 0;
     float prev_fb = 0.f;
-    for (int i = 0; i < 6000 && yaw_home_state != 3; ++i){
+    for (int i = 0; i < 6000 && !(yaw_home_state == 3 && saw_turn && saw_align); ++i){
         sim_step(0, 0);
-        if (yaw_home_state == 1) saw_align = 1;
-        if (yaw_home_state == 2){
-            if (turn_steps > 3) assert(fabsf(sim_fb - prev_fb) < 0.2f); // 回正闭环反馈无大跳变
-            saw_turn = 1; turn_steps++;
-        }
+        if (yaw_home_state == 2) { saw_turn = 1; turn_steps++; }
+        if (yaw_home_state == 1) { saw_align = 1; if (saw_turn) align_after_turn = 1; }
+        if (yaw_home_state == 2 && turn_steps > 3) assert(fabsf(sim_fb - prev_fb) < 0.2f); // 回正闭环反馈无大跳变
         prev_fb = sim_fb;
-        if (yaw_home_state == 4) break;
+        assert(yaw_home_state != 4);
     }
-    assert(saw_align && saw_turn && yaw_home_state == 3 && yaw_home_fault == 0);
-    assert(fabsf(sim_theta) < 0.012f);
+    assert(saw_turn && saw_align && align_after_turn && yaw_home_state == 3 && yaw_home_fault == 0);
+    assert(fabsf(sim_theta) < 0.012f); // 电机物理回到编码器零位
+    assert(fabsf(sim_fb) < 0.05f);     // 重写偏置后 IMU yaw 反馈也落在零点附近
     float offset_after_home = ins_yaw_offset_deg;
     assert(fabsf(offset_after_home) > 0.2f); // 产生了非零 IMU 输出偏置
+    assert(YawHomeStep(1, sim_fb, sim_theta, 0.f, 1, 0, &out_t) == YAW_HOME_CTRL_NORMAL);
 
-    // 2. 运行中 EP 触发：bench_enable=0 拒绝；bench_enable=1 回正且不改变已锁定偏置
-    sim_theta -= 0.45f;
-    imu_raw_total_deg -= 0.45f * 57.29577951f;
+    // 2. 手动把云台拨偏约 80° 后再 EP 重触发：不自动进保护；无许可拒绝；有许可走完整流程重写偏置
+    sim_theta += 1.4f;
+    imu_raw_total_deg += 1.4f * 57.29577951f;
+    for (int i = 0; i < 10; ++i) sim_step(1, 0);
+    assert(yaw_home_state == 3 && yaw_home_fault == 0);
+
     yaw_home_trigger = 1;
-    sim_step(0, 0);
+    sim_step(0, 0); // 无跨板许可拒绝重触发
     assert(yaw_home_state == 3 && yaw_home_trigger == 0);
 
     yaw_home_trigger = 1;
+    int re_turn = 0, re_align = 0;
     uint32_t t0 = tick_ms;
     while (tick_ms - t0 < 8000){
         sim_step(1, 0);
-        if (yaw_home_state == 3) break;
+        if (yaw_home_state == 2) re_turn = 1;
+        if (yaw_home_state == 1 && re_turn) re_align = 1;
         assert(yaw_home_state != 4);
+        if (yaw_home_state == 3 && re_turn && re_align) break;
     }
-    assert(yaw_home_state == 3 && fabsf(sim_theta) < 0.012f);
-    assert(fabsf(ins_yaw_offset_deg - offset_after_home) < 0.05f);
+    assert(yaw_home_state == 3 && yaw_home_fault == 0 && re_turn && re_align);
+    assert(fabsf(sim_theta) < 0.012f);
+    assert(fabsf(sim_fb) < 0.05f);
+    assert(fabsf(ins_yaw_offset_deg - offset_after_home) < 3.f); // 重定位后偏置收敛一致
 
-    // 3. 反向异常保护：偏离初始误差方向增大超 0.25 rad → 故障并保持撤力
+    // 3. 回正转动超时不进永久故障锁死：置 fault=1 观测并交还正常控制
+    fresh_boot(0.5f);
+    for(int i=0;i<1000 && yaw_home_state!=2;i++) sim_step(1,0);
+    assert(yaw_home_state==2);
+    float out_t2 = 0.f;
+    uint32_t ts = HAL_GetTick();
+    YawHomeCtrl_e m = YAW_HOME_CTRL_DRIVE;
+    while (HAL_GetTick() - ts < yaw_home_timeout_ms + 50u){
+        tick_ms += 10u; // 模拟电机卡住不动，只推进时间
+        m = YawHomeStep(1, 0.5f, 0.5f, 0.f, 1, 0, &out_t2);
+        assert(yaw_home_state != 4);
+        if (yaw_home_state == 3) break;
+        assert(m == YAW_HOME_CTRL_DRIVE);
+    }
+    assert(m == YAW_HOME_CTRL_NORMAL && yaw_home_state == 3 && yaw_home_fault == 1);
+    assert(YawHomeStep(1, 0.6f, 0.6f, 0.f, 1, 0, &out_t2) == YAW_HOME_CTRL_NORMAL);
+
+    // 4. 去掉 0.25 rad 反增保护：转动中人为拨偏不判故障；S_ALIGN 反馈丢失仅放弃交权不锁死
     fresh_boot(0.5f);
     sim_step(1, 1); // key_edge=1 触发进入 TURN（bench_on=1）
     assert(yaw_home_state == 2);
     sim_theta += 0.35f;
-    float out_t = 0.f;
-    YawHomeCtrl_e mf = YawHomeStep(1, sim_fb, sim_theta, 0.f, 1, 0, &out_t);
-    assert(mf == YAW_HOME_CTRL_HOLD_OFF && yaw_home_state == 4 && yaw_home_fault == 1);
-    assert(YawHomeStep(1, sim_fb, sim_theta, 0.f, 1, 0, &out_t) == YAW_HOME_CTRL_HOLD_OFF);
+    for (int i = 0; i < 20; ++i){
+        sim_step(1, 0);
+        assert(yaw_home_state != 4 && yaw_home_fault == 0);
+    }
+    fresh_boot(0.5f);
+    for (int i = 0; i < 6000 && yaw_home_state != 1; ++i) sim_step(1, 0);
+    assert(yaw_home_state == 1);
+    assert(YawHomeStep(0, sim_fb, sim_theta, 0.f, 1, 0, &out_t2) == YAW_HOME_CTRL_NORMAL);
+    assert(yaw_home_state == 3 && yaw_home_fault == 1);
 
     printf("test_yaw_home OK\n");
     return 0;

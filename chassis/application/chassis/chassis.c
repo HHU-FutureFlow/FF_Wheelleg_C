@@ -709,7 +709,7 @@ static void ChassisCommandTargets(uint8_t protected_air_at_start,
             if (spin_active != spin_last)
                 ten_targets.yaw_target = ten_balance_observe.yaw;
             spin_last = spin_active;
-            ten_targets.dyaw_target = spin_active ? spin_wz * (float)spin_cmd : 0.0f;
+            ten_targets.dyaw_target = spin_active ? spin_wz * (float)spin_cmd : turn_speed; // 普通转向同喂目标转速，避免 dyaw 通道阻尼自刹
             ten_targets.yaw_target += turn_speed * CHASSIS_TICK_S;
         }
         else

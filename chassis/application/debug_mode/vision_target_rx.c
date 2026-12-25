@@ -49,7 +49,9 @@ static void ReceiveTarget(CANInstance *can)
     if (!isfinite(yaw) || fabsf(yaw) > 3.142f) return;
     uint16_t seq = p[4] | ((uint16_t)p[5] << 8);
     uint32_t now = HAL_GetTick();
-    uint8_t target_valid = p[6] != 0;
+    uint8_t target_valid = p[7] == 1u && (p[6] == 1u || p[6] == 2u);
+    // 同一视觉帧的 20 ms 心跳只续跨板许可，不延长目标寿命。
+    const uint8_t new_target = !vision_yaw_rx.valid || seq != vision_yaw_rx.seq;
     vision_yaw_rx.tick = now;
     vision_yaw_rx.seq = seq;
     vision_yaw_rx.enable = p[7] == 1;
@@ -57,7 +59,7 @@ static void ReceiveTarget(CANInstance *can)
     if (target_valid)
     {
         vision_yaw_rx.yaw = yaw;
-        vision_yaw_rx.fresh_tick = now;
+        if (new_target) vision_yaw_rx.fresh_tick = now;
     }
 }
 

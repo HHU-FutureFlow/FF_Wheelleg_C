@@ -30,14 +30,14 @@ extern PITCH_PARAM float pitch_brake_load;    // 0.47 N·m
 extern volatile float pitch_target_angle; // 默认 0.0f pitch 目标角度，rad（水平为 0，上仰为正）
 extern PITCH_PARAM float pitch_zero_angle; // -2.682 rad
 extern PITCH_PARAM int8_t pitch_sign; // -1，反馈与输出同向变换
-extern PITCH_PARAM float pitch_angle_kp; // 10
-extern PITCH_PARAM float pitch_angle_ki; // 默认 0.0f 角度环 Ki
+extern PITCH_PARAM float pitch_angle_kp; // 40（2026-12-25 正式/台架统一）
+extern PITCH_PARAM float pitch_angle_ki; // 默认 0.0f 角度环 Ki（正式/台架统一）
 extern PITCH_PARAM float pitch_angle_kd; // 默认 0.0f 角度环 Kd
-extern PITCH_PARAM float pitch_speed_kp; // 0.5
-extern PITCH_PARAM float pitch_speed_ki; // 0.021
+extern PITCH_PARAM float pitch_speed_kp; // 0.7（正式/台架统一）
+extern PITCH_PARAM float pitch_speed_ki; // 0
 extern PITCH_PARAM float pitch_speed_kd; // 0.0021
-extern PITCH_PARAM float pitch_angle_max_speed; // 默认 2.0f 外环输出限幅，rad/s
-extern PITCH_PARAM float pitch_torque_max; // 台架 7，正式版 2，N·m
+extern PITCH_PARAM float pitch_angle_max_speed; // 默认 3.0f 外环输出限幅，rad/s（正式/台架统一）
+extern PITCH_PARAM float pitch_torque_max; // 7 N·m（2026-12-25 正式/台架统一）
 extern volatile float pitch_debug_velocity_f; // 调试用：滤波后速度反馈，rad/s
 extern PITCH_PARAM uint8_t pitch_notch_enable; // 默认 1 1=速度反馈过陷波，0=旁路
 extern PITCH_PARAM float pitch_notch_f0_hz; // 默认 47.0f 陷波中心频率，Hz
