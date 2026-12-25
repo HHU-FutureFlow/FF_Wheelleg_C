@@ -55,6 +55,6 @@ with TemporaryDirectory() as tmp:
     main = Path(tmp)/"link.c"
     main.write_text(code,encoding="utf-8")
     exe = Path(tmp)/"link.exe"
-    subprocess.run(["gcc","-std=c11","-Wall","-Werror","-I",src,main,
-                    src/"recovery_path.c","-lm","-o",exe],check=True)
+    subprocess.run(["gcc","-std=c11","-Wall","-Werror","-I",src,"-I",src.parent/"chassis",main,
+                    src.parent/"chassis"/"recovery_path.c","-lm","-o",exe],check=True)
     subprocess.run([exe],check=True)

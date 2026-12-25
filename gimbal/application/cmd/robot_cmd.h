@@ -1,5 +1,6 @@
 #ifndef ROBOT_CMD_H
 #define ROBOT_CMD_H
+#include <stdint.h>
 
 
 /**
@@ -18,5 +19,7 @@ void RobotCMDTask();
 int RobotCMDPitchPermitted(void);
 int RobotCMDPitchStopped(void); // SW0 停放状态，区别于临时掉线
 float RobotCMDPitchRate(void); // 上仰为正，rad/s
+// 正式 DBUS 鼠标 Pitch 余量池步长（仅 WHEELLEG_REMOTE_MODE==DBUS 且非 GIMBAL_BENCH 定义）：2 ms 环调用。
+float RobotCMDPitchMouseStep(float dt, uint8_t run, uint8_t *active);
 
 #endif // !ROBOT_CMD_H

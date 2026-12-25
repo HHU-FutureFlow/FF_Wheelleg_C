@@ -6,6 +6,9 @@ import tempfile
 root = Path(__file__).resolve().parents[1]
 tx = root / "gimbal/application/debug_mode"
 rx = root / "chassis/application/debug_mode"
+# gimbal_imu_tx/rx 已按 debug_mode 边界规范迁至正式目录，本脚本编译源从正式目录取
+tx_mod = root / "gimbal/application/gimbal"
+rx_mod = root / "chassis/application/gimbal"
 
 stub = r"""
 #pragma once
@@ -68,13 +71,13 @@ int main(void){
     near_value(yaw_imu_speed,-1.25f);near_value(yaw_imu_speed_deg,-71.61972f);
     tick+=2;GimbalImuTxSend(-179.25f,1,0);GimbalImuRxUpdate();
     near_value(yaw_imu_angle_deg,180.75f);
-    const float filtered = 1.f - 2.25f * expf(-6.283185307f * 32.f * .002f);
+    const float filtered = 1.f - 2.25f * expf(-6.283185307f * 145.f * .002f);
     near_value(yaw_imu_speed,1.f);near_value(yaw_imu_speed_filtered,filtered);
     GimbalImuRxUpdate();near_value(yaw_imu_speed_filtered,filtered);
     yaw_imu_lpf_hz=0;
     tick+=2;GimbalImuTxSend(179,0,0);GimbalImuRxUpdate();
     near_value(yaw_imu_angle_deg,179);
-    near_value(yaw_imu_speed_filtered,0);yaw_imu_lpf_hz=32;
+    near_value(yaw_imu_speed_filtered,0);yaw_imu_lpf_hz=145;
     receive(&sink);sink.rx_len=7;receive(&sink);
     sink.rx_len=8;sink.rx_buff[6]=1;receive(&sink);
     sink.rx_buff[6]=3;sink.rx_buff[1]=0x7f;receive(&sink);
@@ -110,6 +113,7 @@ int main(void){
     GimbalImuTxSend(0,0,0);GimbalImuRxUpdate();near_value(yaw_imu_diff_deg,.64842f);
     // 重新同步，两侧初始零点不同。重复读同一帧不能让对齐提前完成。
     tick+=25;GimbalImuTxSend(179,0,0);GimbalImuRxUpdate();
+    yaw_align_enable=1; // 新固件默认 0（不进零点重学），本用例测试绘图对齐功能显式开启
     for(int i=0;i<200;i++)YawAlignmentUpdate(0,539,539,0,1);
     assert(!yaw_align_valid);
     for(int i=0;i<149;i++){
@@ -154,8 +158,8 @@ if __name__ == "__main__":
                                       lib[start:lib.index("}", lib.index("static inline float WrapPi("))+1], encoding="utf8")
         (d / "bsp_can.h").write_text(stub, encoding="utf8")
         (d / "main.c").write_text(main, encoding="utf8")
-        subprocess.run(["gcc", "-std=c11", "-DGIMBAL_BENCH=1", "-Wall", "-Werror", "-I.", "-I"+str(tx), "-I"+str(rx), "-I"+str(rx.parent / "gimbal"),
-                        "main.c", tx / "gimbal_imu_tx.c", rx / "gimbal_imu_rx.c", rx / "yaw_alignment.c", "-lm",
+        subprocess.run(["gcc", "-std=c11", "-DGIMBAL_BENCH=1", "-Wall", "-Werror", "-I.", "-I"+str(tx), "-I"+str(rx), "-I"+str(tx_mod), "-I"+str(rx_mod),
+                        "main.c", tx_mod / "gimbal_imu_tx.c", rx_mod / "gimbal_imu_rx.c", rx / "yaw_alignment.c", "-lm",
                         "-o", "main.exe"], cwd=d, check=True)
         subprocess.run([d / "main.exe"], cwd=d, check=True)
         print("0x315 codec, wrap, drops, timeout, recovery and Yaw alignment OK")

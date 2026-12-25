@@ -48,14 +48,19 @@ for folder, required in variants.items():
                        "zero_damping debug_ff pid_torque angle_i_max speed_i_max angle_d_tau speed_d_tau").split():
             assert axis+"_"+suffix in syms, (folder, suffix)
         assert axis+"_pid_enable" not in syms
-        assert axis+"_bench_run" in syms
+        if axis == "pitch":
+            assert "bench_enable" not in syms
+            assert {"BenchOutputAllowed", "BenchVisionAllowed", "VisionTargetUpdate", "pitch_home_auto_enable", "pitch_home_state"} <= syms
+        else:
+            assert {"VisionBenchEnabled", "vision_yaw_rx"} <= syms
+        assert axis+"_vision_enable" not in syms and axis+"_bench_run" not in syms
         if axis == "pitch":
             assert {"INS_Init", "INS_Task", "StartINSTASK"} <= syms
             assert "VisionSend" not in syms
             assert set(("PitchImuPublish PitchImuUpdate PitchAlignmentUpdate pitch_imu_online "
                         "pitch_imu_raw_deg pitch_imu_raw_speed pitch_feedback_angle_deg "
-                        "pitch_feedback_speed_deg pitch_encoder_raw_rad pitch_angle_source "
-                        "pitch_speed_source pitch_align_valid pitch_plot_sensor_err_deg").split()) <= syms
+                        "pitch_feedback_speed_deg pitch_encoder_raw_rad "
+                        "pitch_align_valid pitch_plot_sensor_err_deg").split()) <= syms
         else:
             assert set(("yaw_imu_angle yaw_imu_angle_deg yaw_imu_speed yaw_imu_speed_deg "
                         "pitch_imu_angle_deg gimbal_imu_online gimbal_imu_age_ms gimbal_imu_rx_count "
@@ -68,7 +73,10 @@ for folder, required in variants.items():
             assert "PitchImuUpdate" not in syms
         if folder == "chassis/build":
             assert {"YawRateFFUpdate","YawComp","YawLesoUpdate","YawAngleFeedforward"} <= syms
-        assert not {"pitch_bench_run","yaw_bench_run","PitchTestUpdate","YawTestUpdate",
+        assert not {"pitch_bench_run","yaw_bench_run","bench_enable","sp_aim_request","PitchTestUpdate","YawTestUpdate",
+                    "MouseBenchUpdate","MouseBenchPitchStep","MouseYawRxInit","MouseYawRxStep",
+                    "YawHomeInit","YawHomeStep","ImuYawZeroRxInit","ImuYawZeroRxStep",
+                    "MouseBenchPitchActive","MouseYawLinkActive","pitch_home_auto_enable",
                     "YawIdentify","PitchRamp","PitchInertia","PitchAlignmentUpdate","YawAlignmentUpdate"} & syms
         assert not {"yaw_angle_source", "yaw_speed_source", "pitch_angle_source", "pitch_speed_source"} & syms
         assert "WaveNext" not in syms and not any("_wave_enable" in s for s in syms)

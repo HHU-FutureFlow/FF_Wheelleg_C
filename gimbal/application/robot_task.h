@@ -31,8 +31,8 @@
 #include "pitch_imu.h"
 #if GIMBAL_BENCH
 #include "sp_protocol.h"
-#include "QuaternionEKF.h"
 #include "vision_target_tx.h"
+#include "imu_yaw_zero_rx.h"
 #endif
 
 // 速度滤波、陷波与前馈均按 2 ms 设计。
@@ -136,6 +136,9 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
     TickType_t last_tx = wake;
     for (;;)
     {
+#if GIMBAL_BENCH
+        ImuYawZeroRxStep();
+#endif
         INS_Task();
         // 云台板绕 Z 旋转 90°。实测抬头时 Roll 和 Y 陀螺读数均减小。
         const float pitch_deg = PitchImuPublish(att->Roll, att->Gyro[Y], BMI088LastReadValid());
@@ -146,7 +149,7 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
             GimbalImuTxSend(att->Yaw, att->Gyro[Z], pitch_deg);
         }
 #if GIMBAL_BENCH
-        VisionTargetUpdate(QEKF_INS.q, att->Yaw, att->Gyro[Z], pitch_deg, att->Gyro[Y]);
+        VisionTargetUpdate(att->Pitch, att->Yaw, att->Gyro[Z], pitch_deg, att->Gyro[Y]);
 #else
         VisionSend();
 #endif

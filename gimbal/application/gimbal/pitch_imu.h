@@ -5,10 +5,7 @@
 #define PITCH_DEG_PER_RAD 57.29577951f
 #define PITCH_IMU_TIMEOUT_MS 10u
 
-// 台架源选择均默认 1（IMU），0 为电机。仅在 pitch_bench_run=0 时改。
-#if GIMBAL_BENCH
-extern PITCH_PARAM uint8_t pitch_angle_source, pitch_speed_source;
-#endif
+// 云台俯仰 IMU 反馈，正式版与台架共用，不再切源。
 extern PITCH_PARAM int8_t pitch_imu_sign; // 默认 -1，本机上仰时原始 Roll 减小
 extern PITCH_PARAM float pitch_imu_zero_deg; // 默认 0，枪管水平时的原始 INS.Roll，°
 extern volatile float pitch_imu_raw_deg, pitch_imu_raw_speed; // °、rad/s

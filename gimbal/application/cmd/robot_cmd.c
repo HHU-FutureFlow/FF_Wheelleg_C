@@ -7,6 +7,9 @@
 #if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
 #include "gimbal_mouse.h"
 #endif
+#if GIMBAL_BENCH
+#include "mouse_bench.h"
+#endif
 #if WHEELLEG_REMOTE_HAS_VT02
 #include "vt_link.h"
 #endif
@@ -260,7 +263,12 @@ static void RemoteStopSwitch(const RC_ctrl_t *input, uint8_t online)
 
     /* 上电上挡只解除防误触，不能为收腿而使能。运行中上拨则停止接收行驶意图，
      * 保持停放请求直至下拨，让 1 kHz 底盘任务完成收腿和撤力。 */
-    if (switch_is_up(input->rc.switch_right))
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+    const uint8_t stop_sw = input->rc.switch_left;  // 2026-12-25 DT7 使能分工：左拨杆使能（先上后下），上拨停止/停放
+#else
+    const uint8_t stop_sw = input->rc.switch_right; // SBUS 保持 SW0 右拨杆
+#endif
+    if (switch_is_up(stop_sw))
     {
 #if WHEELLEG_REMOTE_HAS_RC
         if (!rc_stopped && !mouse_key_stopped)
@@ -270,9 +278,9 @@ static void RemoteStopSwitch(const RC_ctrl_t *input, uint8_t online)
         rc_stopped = 1u;
     }
 #if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
-    else if ((switch_is_down(input->rc.switch_right) || switch_is_mid(input->rc.switch_right)) && swa_armed)
+    else if ((switch_is_down(stop_sw) || switch_is_mid(stop_sw)) && swa_armed)
 #else
-    else if (switch_is_down(input->rc.switch_right) && swa_armed)
+    else if (switch_is_down(stop_sw) && swa_armed)
 #endif
     {
 #if WHEELLEG_REMOTE_HAS_RC
@@ -293,6 +301,55 @@ static float GimbalStickRate(int16_t stick)
     return 0;
 }
 
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS && !GIMBAL_BENCH
+// 2026-12-25 移植台架定稿余量池鼠标参数与算法；Pitch 方向按用户定稿反转（dir=+1）。
+#define FORMAL_PITCH_MOUSE_RAD_PER_COUNT 0.0015f
+#define FORMAL_PITCH_MOUSE_DIR           1.0f
+#define FORMAL_PITCH_MOUSE_MAX_RATE      3.0f
+#define FORMAL_PITCH_MOUSE_TAU_S         0.012f
+#define FORMAL_PITCH_MOUSE_REM_MAX       0.3f
+#define FORMAL_YAW_MOUSE_RAD_PER_COUNT   0.0015f
+#define FORMAL_YAW_MOUSE_DIR             1.0f
+
+static float formal_pitch_rem, formal_yaw_total;
+static uint32_t formal_mouse_seq;
+static volatile uint8_t formal_mouse_on;
+
+static void FormalMouseSourceReset(void)
+{
+    uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    formal_pitch_rem = 0.f;
+    __set_PRIMASK(mask);
+    formal_yaw_total = 0.f;
+    formal_mouse_seq = rc_frame_seq;
+    formal_mouse_on = 0u;
+}
+
+float RobotCMDPitchMouseStep(float dt, uint8_t run, uint8_t *active)
+{
+    const uint8_t on = run && formal_mouse_on;
+    if (active)
+        *active = on;
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    float rem = formal_pitch_rem;
+    if (!on || !(dt > 0.f))
+    {
+        if (!on)
+            formal_pitch_rem = 0.f;
+        __set_PRIMASK(mask);
+        return 0.f;
+    }
+    float rate = rem / fmaxf(0.001f, FORMAL_PITCH_MOUSE_TAU_S);
+    rate = fmaxf(-FORMAL_PITCH_MOUSE_MAX_RATE, fminf(FORMAL_PITCH_MOUSE_MAX_RATE, rate));
+    const float step = rate * dt;
+    formal_pitch_rem = rem - step;
+    __set_PRIMASK(mask);
+    return step;
+}
+#endif
+
 static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
 {
     const uint8_t ready = online && !rc_stopped && !mouse_key_stopped;
@@ -303,16 +360,47 @@ static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
     chassis_cmd_send.yaw_speed_ref = 0;
     gimbal_cmd_send.pitch = 0;
     gimbal_cmd_send.gimbal_mode = ready ? GIMBAL_FREE_MODE : GIMBAL_ZERO_FORCE;
+#if !GIMBAL_BENCH
+    if (!ready)
+        FormalMouseSourceReset();
+#endif
     if (!ready)
         return;
-    if (switch_is_down(input->rc.switch_left))
+    // 拨杆分工（2026-12-25 用户习惯）：左拨杆 switch_left 使能（RemoteStopSwitch），右拨杆 switch_right 模式（下键鼠/中摇杆）。
+    if (switch_is_down(input->rc.switch_right))
     {
         chassis_cmd_send.chassis_mode = CHASSIS_FOLLOW_GIMBAL_YAW;
         chassis_cmd_send.keyboard.keys = input->key[KEY_PRESS].keys;
+#if !GIMBAL_BENCH
+        // Pitch 余量池本板 2 ms 释放；Yaw 把本次激活的累计目标角经 yaw_speed_ref 字段传给底盘余量池。
+        chassis_cmd_send.keyboard.mouse_x = 0;
+        const uint32_t seq = rc_frame_seq;
+        if (seq != formal_mouse_seq)
+        {
+            formal_mouse_seq = seq;
+            const float dyaw = (float)FORMAL_YAW_MOUSE_DIR * (float)input->mouse.x * FORMAL_YAW_MOUSE_RAD_PER_COUNT;
+            const float dpitch = (float)FORMAL_PITCH_MOUSE_DIR * (float)input->mouse.y * FORMAL_PITCH_MOUSE_RAD_PER_COUNT;
+            if (isfinite(dyaw))
+            {
+                formal_yaw_total += dyaw;
+                if (!isfinite(formal_yaw_total))
+                    formal_yaw_total = 0.f;
+            }
+            uint32_t mask = __get_PRIMASK();
+            __disable_irq();
+            if (isfinite(dpitch))
+                formal_pitch_rem = fmaxf(-FORMAL_PITCH_MOUSE_REM_MAX,
+                                         fminf(FORMAL_PITCH_MOUSE_REM_MAX, formal_pitch_rem + dpitch));
+            __set_PRIMASK(mask);
+        }
+        chassis_cmd_send.yaw_speed_ref = formal_yaw_total;
+        formal_mouse_on = 1u;
+#else
         chassis_cmd_send.keyboard.mouse_x = input->mouse.x;
         gimbal_cmd_send.pitch = GimbalMousePitch(input->mouse.y);
+#endif
     }
-    else if (switch_is_mid(input->rc.switch_left))
+    else if (switch_is_mid(input->rc.switch_right))
     {
         chassis_cmd_send.chassis_mode = CHASSIS_DT7_STICK;
         chassis_cmd_send.stick.forward = input->rc.rocker_l1;
@@ -320,6 +408,10 @@ static void RemoteChassisSet(const RC_ctrl_t *input, uint8_t online)
         chassis_cmd_send.yaw_speed_ref = GimbalStickRate(input->rc.rocker_r_);
         gimbal_cmd_send.pitch = -GimbalStickRate(input->rc.rocker_r1);
     }
+#if !GIMBAL_BENCH
+    if (!switch_is_down(input->rc.switch_right))
+        FormalMouseSourceReset();
+#endif
 #else
     static uint8_t leg_gear_armed;
     const uint8_t drive = ready && switch_is_down(input->rc.switch_left);
@@ -494,6 +586,10 @@ static void ChassisControlSet(void)
     const uint8_t rc_online = RemoteControlRead(&rc_input);
     RemoteStopSwitch(&rc_input, rc_online);
     RemoteChassisSet(&rc_input, rc_online);
+#if GIMBAL_BENCH
+    // 同一份 DT7 快照。摇杆复用 RemoteChassisSet 的方向、死区与速率上限。
+    MouseBenchUpdate(&rc_input, rc_online, chassis_cmd_send.yaw_speed_ref, gimbal_cmd_send.pitch);
+#endif
 #elif WHEELLEG_REMOTE_HAS_VT02
     const uint8_t rc_online = 0u;
 #endif

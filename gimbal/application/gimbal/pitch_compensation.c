@@ -3,9 +3,12 @@
 
 PITCH_PARAM uint8_t pitch_ff_enable = 1;
 PITCH_PARAM uint8_t pitch_ff_accel_enable = 1;
-// 2026-12-22 台架实测值，角度以上仰为正，输出方向由 GimbalPitchControl 统一转换。
-PITCH_PARAM float pitch_ff_g_sin = -0.15f;
-PITCH_PARAM float pitch_ff_g_cos = -0.15f;
+// 2026-12-25 双前馈 0/0→1.09/0.0118，重力系数 +0.11/+0.11→-0.10/-0.26。
+// 配合双环新参数，2 s、±0.51 rad 正弦两轮 P95 均为 0.54°。上仰为正。
+PITCH_PARAM float pitch_rate_ff_gain = 1.09f;
+PITCH_PARAM float pitch_target_inertia = 0.0118f;
+PITCH_PARAM float pitch_ff_g_sin = -0.10f;
+PITCH_PARAM float pitch_ff_g_cos = -0.26f;
 PITCH_PARAM float pitch_ff_friction = 0.255f;
 PITCH_PARAM float pitch_ff_friction_hi = 0.f;
 PITCH_PARAM float pitch_ff_friction_lo = 0.f;
@@ -32,7 +35,15 @@ void PitchCompReset(void)
     pitch_debug_ff = 0;
 }
 
-float PitchComp(float angle, float speed, float ref)
+float PitchRateFF(float ref, float target_rate, float max_speed)
+{
+    const float gain = pitch_rate_ff_gain;
+    if (!isfinite(target_rate) || !isfinite(gain) || gain <= 0.f)
+        return ref;
+    return fmaxf(-max_speed, fminf(max_speed, ref + gain * target_rate));
+}
+
+float PitchComp(float angle, float speed, float ref, float target_acc)
 {
     if (!pitch_ff_enable)
     {
@@ -46,7 +57,17 @@ float PitchComp(float angle, float speed, float ref)
     float accel = (ref - filtered) / (0.03f + dt);
     filtered += dt * accel;
     if (pitch_ff_accel_enable)
-        out += pitch_ff_inertia * fminf(100, fmaxf(-100, accel));
+    {
+        float inertia = pitch_ff_inertia;
+        // 同一拍只选一条惯量补偿路径。失帧时估算器仍有连续的参考速度历史。
+        const float target_j = pitch_target_inertia;
+        if (isfinite(target_acc) && isfinite(target_j) && target_j > 0.f)
+        {
+            inertia = target_j;
+            accel = target_acc;
+        }
+        out += inertia * fminf(100, fmaxf(-100, accel));
+    }
     if (dir)
     {
         if (dir != previous)

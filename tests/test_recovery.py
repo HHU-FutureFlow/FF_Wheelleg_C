@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import subprocess
 
 root = Path(__file__).resolve().parents[1]
-source = root / "chassis/application/debug_mode"
+source = root / "chassis/application/chassis"
 code = r"""
 #include "recovery_path.h"
 #include <assert.h>

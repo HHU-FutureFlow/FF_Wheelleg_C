@@ -3,17 +3,16 @@
 #endif
 #if GIMBAL_BENCH
 #include "sp_protocol.h"
+#include "vision_target_tx.h"
 #include "bsp_usb.h"
 #include "crc_ref.h"
 #include <math.h>
 #include <string.h>
 
 _Static_assert(sizeof(SPTarget) == 29 && sizeof(SPFeedback) == 43, "SP wire size");
-volatile uint8_t sp_aim_request;
 volatile float sp_bullet_speed = 20.f;
 volatile uint32_t sp_crc_errors, sp_invalid, sp_rx_dt_ms, sp_tx_ok, sp_tx_busy, sp_tx_fail;
 volatile SPSnapshot sp_latest;
-static volatile uint8_t requested_at_rx;
 static uint8_t *usb_rx;
 static uint8_t frame[sizeof(SPTarget)];
 static unsigned used;
@@ -41,7 +40,6 @@ static void Receive(uint16_t len)
                 }
                 uint32_t now = HAL_GetTick();
                 sp_rx_dt_ms = now - sp_latest.tick;
-                requested_at_rx = sp_aim_request == 1;
                 sp_latest = (SPSnapshot){t, now, sp_latest.count + 1u};
                 used = 0;
                 continue;
@@ -66,9 +64,8 @@ uint8_t SPProtocolGetSnapshot(SPSnapshot *out)
     uint32_t mask = __get_PRIMASK();
     __disable_irq();
     *out = sp_latest;
-    uint8_t requested = requested_at_rx;
     __set_PRIMASK(mask);
-    return requested && sp_aim_request == 1 && out->target.mode != 0 &&
+    return out->count != 0 && out->target.mode != 0 &&
            HAL_GetTick() - out->tick < SP_TIMEOUT_MS;
 }
 
@@ -78,7 +75,7 @@ void SPProtocolSend(const float q[4], float yaw, float yaw_rate, float pitch, fl
     static SPFeedback slots[2];
     static unsigned slot;
     SPFeedback *t = &slots[slot];
-    *t = (SPFeedback){.head = {'S','P'}, .mode = sp_aim_request == 1,
+    *t = (SPFeedback){.head = {'S','P'}, .mode = BenchVisionAllowed(),
                       .yaw = yaw, .yaw_vel = yaw_rate, .pitch = pitch,
                       .pitch_vel = pitch_rate, .bullet_speed = sp_bullet_speed};
     memcpy(t->q, q, sizeof(t->q));

@@ -10,12 +10,19 @@ void GimbalPitchInit(void);
 void GimbalPitchControl(void);
 
 #if GIMBAL_BENCH
-extern volatile uint8_t pitch_bench_run;
 extern volatile float pitch_target_angle_deg, pitch_actual_angle_deg, pitch_actual_speed_deg;
 extern volatile float pitch_speed_ref_deg, pitch_feedback_angle_deg, pitch_feedback_speed_deg;
 extern volatile float pitch_angle_err_deg, pitch_imu_diff_deg;
 extern volatile uint8_t pitch_encoder_online;
 extern volatile float pitch_encoder_raw_rad; // 未扣机械零点的电机展开角
+// 上电 Pitch 自动回水平（仅台架，上电一次；正常手动重触发 Yaw 回正不影响 Pitch）
+extern volatile uint8_t pitch_home_auto_enable; // 默认 1
+extern volatile float pitch_home_speed;         // 默认 1.0 rad/s 回正目标斜坡速率
+extern volatile float pitch_home_tol;           // 默认 0.02 rad 水平判据
+extern volatile float pitch_home_still_rad_s;   // 默认 0.05 rad/s 静止判据
+extern volatile uint32_t pitch_home_settle_ms;  // 默认 200 ms 稳定保持时间
+extern volatile uint32_t pitch_home_timeout_ms; // 默认 4000 ms 回正超时
+extern volatile uint8_t pitch_home_state;       // 0 等反馈 / 1 回正中 / 2 水平保持 / 3 异常退出 / 4 已交权
 #endif
 extern PITCH_PARAM float pitch_brake_inertia; // 0.0118 kg·m²
 extern PITCH_PARAM float pitch_brake_load;    // 0.47 N·m
@@ -23,14 +30,14 @@ extern PITCH_PARAM float pitch_brake_load;    // 0.47 N·m
 extern volatile float pitch_target_angle; // 默认 0.0f pitch 目标角度，rad（水平为 0，上仰为正）
 extern PITCH_PARAM float pitch_zero_angle; // -2.682 rad
 extern PITCH_PARAM int8_t pitch_sign; // -1，反馈与输出同向变换
-extern PITCH_PARAM float pitch_angle_kp; // 10
-extern PITCH_PARAM float pitch_angle_ki; // 默认 0.0f 角度环 Ki
+extern PITCH_PARAM float pitch_angle_kp; // 40（2026-12-25 正式/台架统一）
+extern PITCH_PARAM float pitch_angle_ki; // 默认 0.0f 角度环 Ki（正式/台架统一）
 extern PITCH_PARAM float pitch_angle_kd; // 默认 0.0f 角度环 Kd
-extern PITCH_PARAM float pitch_speed_kp; // 0.5
-extern PITCH_PARAM float pitch_speed_ki; // 0.021
+extern PITCH_PARAM float pitch_speed_kp; // 0.7（正式/台架统一）
+extern PITCH_PARAM float pitch_speed_ki; // 0
 extern PITCH_PARAM float pitch_speed_kd; // 0.0021
-extern PITCH_PARAM float pitch_angle_max_speed; // 默认 2.0f 外环输出限幅，rad/s
-extern PITCH_PARAM float pitch_torque_max; // 台架 7，正式版 2，N·m
+extern PITCH_PARAM float pitch_angle_max_speed; // 默认 3.0f 外环输出限幅，rad/s（正式/台架统一）
+extern PITCH_PARAM float pitch_torque_max; // 7 N·m（2026-12-25 正式/台架统一）
 extern volatile float pitch_debug_velocity_f; // 调试用：滤波后速度反馈，rad/s
 extern PITCH_PARAM uint8_t pitch_notch_enable; // 默认 1 1=速度反馈过陷波，0=旁路
 extern PITCH_PARAM float pitch_notch_f0_hz; // 默认 47.0f 陷波中心频率，Hz

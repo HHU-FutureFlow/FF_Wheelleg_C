@@ -2,9 +2,6 @@
 #include "main.h"
 #include <math.h>
 
-#if GIMBAL_BENCH
-PITCH_PARAM uint8_t pitch_angle_source = 1, pitch_speed_source = 1;
-#endif
 PITCH_PARAM int8_t pitch_imu_sign = -1;
 PITCH_PARAM float pitch_imu_zero_deg = 0.0f;
 volatile float pitch_imu_raw_deg, pitch_imu_raw_speed;
@@ -44,29 +41,14 @@ float PitchImuPublish(float deg, float gyro_y, uint8_t valid)
 
 uint8_t PitchImuUpdate(uint8_t running)
 {
-#if GIMBAL_BENCH
-    static uint8_t angle_src = 1, speed_src = 1;
-    static int8_t sign = -1;
-    static float zero;
-#else
     (void)running;
     const int8_t sign = pitch_imu_sign;
     const float zero = pitch_imu_zero_deg;
-#endif
     const uint32_t mask = __get_PRIMASK();
     __disable_irq();
     const PitchSample s = latest;
     __set_PRIMASK(mask);
 
-#if GIMBAL_BENCH
-    if (!running)
-    {
-        angle_src = pitch_angle_source;
-        speed_src = pitch_speed_source;
-        sign = pitch_imu_sign;
-        zero = pitch_imu_zero_deg;
-    }
-#endif
     pitch_imu_seq = s.seq;
     pitch_imu_age_ms = s.seq ? HAL_GetTick() - s.tick : UINT32_MAX;
     pitch_imu_raw_deg = s.deg;
@@ -80,12 +62,5 @@ uint8_t PitchImuUpdate(uint8_t running)
         pitch_imu_speed = sign * s.rate;
         pitch_imu_speed_deg = pitch_imu_speed * PITCH_DEG_PER_RAD;
     }
-#if GIMBAL_BENCH
-    return angle_src <= 1 && speed_src <= 1 &&
-           angle_src == pitch_angle_source && speed_src == pitch_speed_source &&
-           sign == pitch_imu_sign && zero == pitch_imu_zero_deg &&
-           (!(angle_src || speed_src) || pitch_imu_online);
-#else
     return pitch_imu_online;
-#endif
 }

@@ -82,6 +82,10 @@ typedef struct
  * @brief 初始化惯导解算系统
  *
  */
+// yaw 输出零点偏置（deg）：只平移对外输出的 INS.Yaw / INS.YawTotalAngle，内部 EKF 四元数与 Roll/Pitch 不变。
+// 默认 0（原始行为）；上电回正由台架偏置装载模块写入后，0x315 与自瞄四元数/标量 yaw 同步使用干净 yaw。
+extern volatile float ins_yaw_offset_deg;
+
 attitude_t *INS_Init(void);
 
 /**

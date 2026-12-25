@@ -5,42 +5,40 @@
 #include <math.h>
 #if GIMBAL_BENCH
 #include "yaw_test.h"
-#include "yaw_alignment.h"
+#include "yaw_home.h"
+#include "mouse_yaw_rx.h"
+#include "vision_target_rx.h"
 #endif
 #include "gimbal_imu_rx.h"
 #include "yaw_compensation.h"
 
 // 对正车头时的输出轴绝对位置，rad。滑环允许连续旋转。
-YAW_PARAM float yaw_zero_angle = 1.04429f;
+YAW_PARAM float yaw_zero_angle = 1.72408f; // 2026-12-25 重新实测：云台朝前时 yaw 电机原始 position=1.72408 rad
 YAW_PARAM int8_t yaw_sign = 1;
-// 2026-12-22 8 Hz、±0.10 rad 台架验收，角度 Kp 8.03→9。验收临时限矩 3 N·m，台架默认仍为 7。
-YAW_PARAM float yaw_angle_kp = 9.f;
+// 2026-12-23 上位机双前馈 60 s 达标 95.59%。台架角度 Kp 9→37，速度 Kp/Ki 0.74/0.18→0.98/0。
+YAW_PARAM float yaw_angle_kp = GIMBAL_BENCH ? 37.f : 9.f;
 
 YAW_PARAM float yaw_angle_ki = 0;
 YAW_PARAM float yaw_angle_kd = 0;
-YAW_PARAM float yaw_speed_kp = 0.74f; // 2026-12-22 速度 PID 从 0.807/0.047/0.002 调至 0.74/0.18/0.0005
-YAW_PARAM float yaw_speed_ki = 0.18f;
+YAW_PARAM float yaw_speed_kp = GIMBAL_BENCH ? .98f : .74f;
+YAW_PARAM float yaw_speed_ki = GIMBAL_BENCH ? 0.f : .18f;
 YAW_PARAM float yaw_speed_kd = 0.0005f;
 
 YAW_PARAM float yaw_speed_max = 8.f;
 
-#if GIMBAL_BENCH
-YAW_PARAM float yaw_torque_max = 7.0f;
-#else
-YAW_PARAM float yaw_torque_max = 3.0f; // 2026-12-22 8 Hz 验收使用 3 N·m，正式版沿用该限制
-#endif
+YAW_PARAM float yaw_torque_max = 3.f; // 台架 7→3 N·m，与本次验收及正式版一致
 volatile float yaw_target_angle;
 volatile float yaw_target_angle_deg; // 度数镜像，仅供 EP 显示/准度核对
 volatile float yaw_speed_ref;
 volatile float yaw_torque;
-#if GIMBAL_BENCH
-volatile uint8_t yaw_bench_run = 0; // 台架 EP 启停：1=允许出力，0=撤力（替代遥控/CANComm 授权）
-#endif
 volatile DM_Motor_Measure_s yaw_motor_feedback;
 
 static DMMotorInstance *yaw_motor;
 static PIDInstance angle_pid, speed_pid;
 static uint8_t active;
+#if GIMBAL_BENCH
+static uint8_t last_mouse_remote; // 鼠标台架切入首拍锚定当前反馈角
+#endif
 #if !GIMBAL_BENCH
 static uint8_t home_pending;
 #endif
@@ -59,6 +57,7 @@ void GimbalYawInit(void)
             .angle_feedback_source = MOTOR_FEED, .speed_feedback_source = MOTOR_FEED}
     };
     yaw_motor = DMMotorInitWithRange(&cfg, &dm4310_range);
+    DMMotorSetAutoEnableRetry(yaw_motor, 1); // 上电电机比 MCU 晚就绪错过单次 0xFC 时，使能请求期间自动补发直至硬件使能
     DMMotorStop(yaw_motor);
     DMMotorSetCtrlMode(yaw_motor, DM_CTRL_TORQUE);
     PID_Init_Config_s pid = {.Improve = PID_Integral_Limit | PID_Trapezoid_Intergral |
@@ -86,6 +85,7 @@ static void YawReset(float angle)
     angle_pid.Last_Measure = angle;
 #if GIMBAL_BENCH
     yaw_pid_torque = yaw_angle_err = yaw_angle_err_deg = yaw_speed_err = 0;
+    last_mouse_remote = 0;
 #endif
 }
 
@@ -106,12 +106,12 @@ void GimbalYawControl(void)
         sample.position, sample.total_position, yaw_zero_angle, sign);
     const float angle = yaw_actual_angle;
 #if GIMBAL_BENCH
-    // 台架：EP 启停开关直接授权，遥控器/SW0/CANComm 不参与，遥控器可关机。
-    const float feedback = yaw_angle_source ? YawAlignedImuAngle() : angle;
-    const float feedback_rate = yaw_speed_source ? yaw_imu_speed_filtered : speed;
+    // 0x317 是所有源的拨杆许可，0x31B 手动输入不能绕过停止或跨板超时。
+    const float feedback = yaw_imu_angle; // 修正后 INS 输出已是机头零点，闭环直接用 IMU 航向（与正式一致），不再叠 feedback_offset_deg
+    const float feedback_rate = yaw_imu_speed_filtered;
     yaw_feedback_angle_deg = feedback * 57.29577951f;
     yaw_feedback_speed_deg = feedback_rate * 57.29577951f;
-    const uint8_t cmd_ok = yaw_bench_run == 1u;
+    const uint8_t cmd_ok = VisionBenchEnabled();
 #else
     // 航向只取云台 IMU，不使用底盘 INS。编码器只提供车头偏角和机械速度。
     const float feedback = yaw_imu_angle, feedback_rate = yaw_imu_speed_filtered;
@@ -122,6 +122,10 @@ void GimbalYawControl(void)
     if (gimbal_imu_restarted)
         active = 0;
 #endif
+#if !GIMBAL_BENCH
+    uint8_t mouse_on = 0;
+    float mouse_step = 0.f;
+#endif
     uint8_t permitted = located && cmd_ok &&
         isfinite(yaw_speed_max) && yaw_speed_max > 0 &&
         isfinite(yaw_torque_max) && yaw_torque_max > 0;
@@ -129,17 +133,38 @@ void GimbalYawControl(void)
     yaw_actual_torque = sign * sample.torque;
     yaw_actual_speed = speed;
     yaw_actual_speed_deg = speed * 57.29577951f;
-    AxisTestInput test = YawTestUpdate(permitted, angle, speed, feedback);
-    const uint8_t speed_source = yaw_speed_source;
-    const uint8_t rate_ready = (test.mode == TEST_ANGLE || test.mode == TEST_REMOTE) &&
-        (gimbal_imu_online || (!yaw_angle_source && !yaw_speed_source));
+    VisionYawCommand vision;
+    float home_target = 0.f;
+    const uint8_t home_key = ChassisYawHomeKeyEdge();
+    if (!cmd_ok) YawHomeStop();
+    const YawHomeCtrl_e home_ctrl = !cmd_ok ? YAW_HOME_CTRL_HOLD_OFF : YawHomeStep(
+        located && gimbal_imu_online && isfinite(feedback) && isfinite(feedback_rate),
+        feedback, yaw_relative_angle, feedback_rate, cmd_ok,
+        home_key, &home_target);
+    const uint8_t home_drive = home_ctrl == YAW_HOME_CTRL_DRIVE;
+    const uint8_t home_hold = home_ctrl == YAW_HOME_CTRL_HOLD_OFF;
+    // 回正/偏置装载期间 run=0 调用 YawTestUpdate，清鼠标余量池并避免鼠标/波形/自瞄源抢目标。
+    AxisTestInput test = YawTestUpdate(home_ctrl == YAW_HOME_CTRL_NORMAL ? permitted : 0,
+                                       angle, speed, feedback, &vision);
+    const uint8_t speed_source = 1;
+    if (home_ctrl != YAW_HOME_CTRL_NORMAL)
+    {
+        test.mode = TEST_ANGLE; // DRIVE 期复用原角度环（target 由回正模块按限速推进），HOLD_OFF 期直接撤力
+        test.value = home_target;
+        vision = (VisionYawCommand){0};
+    }
+    const uint8_t rate_ready = (test.mode == TEST_ANGLE || test.mode == TEST_REMOTE) && gimbal_imu_online;
     if (!rate_ready)
         YawRateFFReset();
-    permitted = permitted && test.mode != TEST_IDLE;
+    permitted = permitted && !home_hold && (home_drive || test.mode != TEST_IDLE) && gimbal_imu_online;
 #else
     const uint8_t speed_source = 1;
     permitted = permitted && gimbal_imu_online && isfinite(feedback) &&
                 isfinite(feedback_rate) && isfinite(rate);
+#if WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+    // 余量池在早退前步进一次（permitted=0 时清余账），鼠标激活用余量步长替代 rate*0.002。
+    mouse_step = ChassisYawMouseStep(0.002f, permitted, &mouse_on);
+#endif
 #endif
     if (!permitted || !active)
     {
@@ -192,6 +217,8 @@ void GimbalYawControl(void)
 #endif
     float torque;
 #if GIMBAL_BENCH
+    if (test.mode != TEST_REMOTE)
+        last_mouse_remote = 0;
     if (test.mode == TEST_RAMP || test.mode == TEST_INERTIA)
     {
         yaw_target_angle = angle;
@@ -212,22 +239,45 @@ void GimbalYawControl(void)
 #endif
         {
 #if GIMBAL_BENCH
-            if (test.mode == TEST_ANGLE)
+            if (test.mode == TEST_REMOTE)
+            {
+                if (!last_mouse_remote)
+                    yaw_target_angle = feedback;
+                yaw_target_angle += test.value; // 余量池本拍角度增量，后续原角度环+YawRateFF 不变
+                last_mouse_remote = 1;
+            }
+            else if (test.mode == TEST_ANGLE)
                 yaw_target_angle = test.value;
             else
 #endif
+#if GIMBAL_BENCH
                 yaw_target_angle += rate * 0.002f;
+#elif WHEELLEG_REMOTE_MODE == WHEELLEG_REMOTE_DBUS
+                // 鼠标模式积分余量池角度增量（切入首拍增量 0，保留 home_pending 回机头目标）；摇杆仍积分 rate。
+                yaw_target_angle += mouse_on ? mouse_step : rate * 0.002f;
+#else
+                yaw_target_angle += rate * 0.002f;
+#endif
             yaw_speed_ref = PIDCalculate(&angle_pid, feedback, yaw_target_angle);
 #if GIMBAL_BENCH
             if (rate_ready)
 #endif
             {
 #if GIMBAL_BENCH
-                const uint8_t source = (yaw_angle_source != 0) | ((yaw_speed_source != 0) << 1);
+                // 更新本地差分历史，外部速度可用时只替换输出，避免恢复时产生尖峰。
+                float ff = YawRateFFUpdate(yaw_target_angle, 3u);
+                const float gain = yaw_vision_vel_gain, limit = yaw_rate_ff_max;
+                if (vision.ff_valid && yaw_vision_vel_ff_enable == 1 &&
+                    yaw_rate_ff_enable == 1 && isfinite(vision.vel) &&
+                    isfinite(gain) && gain >= 0 && isfinite(limit) && limit > 0)
+                {
+                    ff = fmaxf(-limit, fminf(limit, gain * vision.vel));
+                    yaw_rate_ff_output = ff;
+                }
+                yaw_speed_ref += ff;
 #else
-                const uint8_t source = 3u; // IMU 双环
+                yaw_speed_ref += YawRateFFUpdate(yaw_target_angle, 3u);
 #endif
-                yaw_speed_ref += YawRateFFUpdate(yaw_target_angle, source);
                 if (isfinite(yaw_speed_ref))
                     yaw_speed_ref = fmaxf(-max_speed, fminf(max_speed, yaw_speed_ref));
             }
@@ -239,7 +289,12 @@ void GimbalYawControl(void)
         yaw_speed_err = yaw_speed_ref - feedback_rate;
         yaw_pid_torque = torque;
 #endif
+#if GIMBAL_BENCH
+        yaw_debug_ff = YawVisionComp(angle, speed, yaw_speed_ref,
+                                     vision.ff_valid ? vision.acc : NAN);
+#else
         yaw_debug_ff = YawComp(angle, speed, yaw_speed_ref);
+#endif
         yaw_debug_ff += YawAngleFeedforward(yaw_imu_angle_deg * 0.01745329252f,
                                              yaw_speed_ref, gimbal_imu_online);
         torque += yaw_debug_ff;

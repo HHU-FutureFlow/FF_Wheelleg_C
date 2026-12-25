@@ -1,6 +1,6 @@
 # chassis
 
-独立 [bench-recovery 收腿停车台架](../../../.Doc/收腿停车台架.md) 由 debug_mode/recovery_test.c 调度，recovery_path.c 处理轨迹和状态。底盘 DAP 观察，SW0 触发，不运行 ChassisTask 或 LQR。
+独立 [bench-recovery 收腿停车台架](../../../.Doc/收腿停车台架.md) 由 debug_mode/recovery_test.c 调度，本目录 `recovery_path.c` 处理轨迹和状态。底盘 DAP 观察，SW0 触发，不运行 ChassisTask 或 LQR。
 
 ## CAN1 单向指令接收
 
@@ -15,7 +15,8 @@
 | 文件 | 职责 |
 | --- | --- |
 | `chassis.c/.h` | 主任务调度骨架：cmd 接收、零力门与停放仲裁、挡位斜坡+IMU 航向修正+遥控目标生成、观测组装、台阶开窗协调、LQR 调用、恢复段输出覆盖、腿长力+roll 补偿、电机输出；`ChassisTask()` 为按序调度 |
-| `chassis_ground.c/.h` | 正式版与台架共用贴地 PD、气弹簧、VMC、关节摩擦和最终限幅，轨迹见 [recovery_path.c](../debug_mode/recovery_path.c) |
+| `chassis_ground.c/.h` | 正式版与台架共用贴地 PD、气弹簧、VMC、关节摩擦和最终限幅，轨迹见 `recovery_path.c` |
+| `recovery_path.c/.h` | 收腿/复位轨迹与 `RecoveryPath_*` 状态机（`chassis_ground.c` 正式流程及 `debug_mode/recovery_test.c` 台架共用；2026-12-25 按 debug_mode 边界规范从 `debug_mode/` 迁回正式目录） |
 | `chassis_park.c/.h` | SWA 停放时生成双腿收短参考，处理到位、取消、异常撤力与恢复 |
 | `chassis_recovery.c/.h` | 统一恢复状态机 S0~S7（起立/折叠快转/翻身）+ T3 翻倒保护 + 全部 rec 前缀/prot 前缀可调参数；零力沿经 `Recovery_Notify*`、台阶接管经 `Recovery_StepTakeover` 接入 |
 | `chassis_step_leg.c/.h` | 接触式上台阶单腿动作状态机。高档走髋系弧线，中低档走后摆、收腿、回摆，最后逐侧检查就绪 |

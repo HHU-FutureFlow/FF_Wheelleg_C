@@ -28,10 +28,8 @@ static void DMMotorDecode(CANInstance *motor_can)
     DMMotorInstance *motor = (DMMotorInstance *)motor_can->id;
     DM_Motor_Measure_s *measure = &(motor->measure); // 将can实例中保存的id转换成电机实例的指针
 
-#if RECOVERY_BENCH
-    // 收腿台架同时检查在线和达妙反馈高四位，故障帧也会刷新在线计数。
+    // 达妙反馈高四位状态码：0=失能 1=使能正常 >=8=故障（供自动补使能及收腿台架读取）。
     measure->state = rxbuff[0] >> 4;
-#endif
     DaemonReload(motor->motor_daemon);
 
     tmp = (uint16_t)((rxbuff[1] << 8) | rxbuff[2]);
@@ -144,6 +142,12 @@ void DMMotorSetCtrlMode(DMMotorInstance *motor, DMMotorCtrlMode_e mode)
     motor->ctrl_mode = mode;
 }
 
+void DMMotorSetAutoEnableRetry(DMMotorInstance *motor, uint8_t enable)
+{
+    if (motor)
+        motor->auto_enable_retry = enable ? 1u : 0u;
+}
+
 uint8_t DMMotorNearestPosRef(DMMotorInstance *motor, float target_abs, float *cmd)
 {
     DM_Motor_Measure_s *m = &motor->measure;
@@ -168,6 +172,8 @@ void DMMotorTask(void const *argument)
     //CANInstance *motor_can = motor->motor_can_instace;
     //uint16_t tmp;
     DMMotor_Send_s motor_send_mailbox;
+    uint16_t auto_enable_cnt = 50u;
+    uint8_t fault_clear_turn = 0u;
     while (1)
     {
         pid_ref = motor->pid_ref;
@@ -176,6 +182,33 @@ void DMMotorTask(void const *argument)
         if (setting->motor_reverse_flag == MOTOR_DIRECTION_REVERSE)
             set *= -1;
 
+        // 硬件未确认使能（state!=1）且请求使能时：补发 0xFC（约 100 ms 周期），期间发零力矩 MIT 帧保反馈且防突加力矩。
+        uint8_t auto_enable_hold = (motor->auto_enable_retry && motor->stop_flag == MOTOR_ENALBED &&
+                                    (!motor->measure.init_flag || motor->measure.state != 1));
+        uint8_t send_mit = 1u;
+        if (auto_enable_hold)
+        {
+            if (++auto_enable_cnt >= 50u)
+            {
+                auto_enable_cnt = 0u;
+                send_mit = 0u;
+                if (motor->measure.init_flag && motor->measure.state >= 8)
+                {
+                    if (fault_clear_turn)
+                        DMMotorSetMode(DM_CMD_MOTOR_MODE, motor);
+                    else
+                        DMMotorSetMode(DM_CMD_CLEAR_ERROR, motor);
+                    fault_clear_turn = (uint8_t)!fault_clear_turn;
+                }
+                else
+                {
+                    fault_clear_turn = 0u;
+                    DMMotorSetMode(DM_CMD_MOTOR_MODE, motor);
+                }
+            }
+        }
+        else
+            auto_enable_cnt = 50u;
 
         if (!motor->measure.init_flag)
         {
@@ -224,6 +257,15 @@ void DMMotorTask(void const *argument)
 
 
 
+        if (auto_enable_hold)
+        {
+            motor_send_mailbox.position_des = MotorFloatToUint(0, (-motor->range.p_max), motor->range.p_max, 16);
+            motor_send_mailbox.velocity_des = MotorFloatToUint(0, (-motor->range.v_max), motor->range.v_max, 12);
+            motor_send_mailbox.torque_des = 0u;
+            motor_send_mailbox.Kp = 0u;
+            motor_send_mailbox.Kd = 0u;
+        }
+
         motor->motor_can_instace->tx_buff[0] = (uint8_t)(motor_send_mailbox.position_des >> 8);
         motor->motor_can_instace->tx_buff[1] = (uint8_t)(motor_send_mailbox.position_des);
         motor->motor_can_instace->tx_buff[2] = (uint8_t)(motor_send_mailbox.velocity_des >> 4);
@@ -233,7 +275,8 @@ void DMMotorTask(void const *argument)
         motor->motor_can_instace->tx_buff[6] = (uint8_t)(((motor_send_mailbox.Kd & 0xF) << 4) | (motor_send_mailbox.torque_des >> 8));
         motor->motor_can_instace->tx_buff[7] = (uint8_t)(motor_send_mailbox.torque_des);
 
-        CANTransmit(motor->motor_can_instace, 1);
+        if (send_mit)
+            CANTransmit(motor->motor_can_instace, 1);
 
         osDelay(2);
     }

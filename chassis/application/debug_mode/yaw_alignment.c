@@ -7,7 +7,8 @@
 #define STILL_RAD_S 0.04f
 #define STILL_DEG 0.1f
 
-volatile uint8_t yaw_align_enable = 1;
+// 默认 0（0=不启用零点重学，feedback_offset_deg 归零；绘图对齐需要时由 EP 显式开启）。
+volatile uint8_t yaw_align_enable = 0;
 volatile uint8_t yaw_align_reset;
 volatile uint8_t yaw_align_valid;
 volatile float yaw_plot_target_deg, yaw_plot_encoder_deg, yaw_plot_imu_deg;

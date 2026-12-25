@@ -3,6 +3,8 @@
 #include "gimbal_pitch.h"
 #include "gimbal_imu_tx.h"
 #include "vision_target_tx.h"
+#include "mouse_bench.h"
+#include "imu_yaw_zero_rx.h"
 
 // 云台台架保留正常遥控和板间发送。每轴只有一个 2 ms 控制入口。
 void DebugModeInit(void)
@@ -11,6 +13,8 @@ void DebugModeInit(void)
     GimbalPitchInit();
     GimbalImuTxInit();
     VisionTargetTxInit();
+    MouseBenchInit();
+    ImuYawZeroRxInit();
 }
 
 void DebugModeTask(void)

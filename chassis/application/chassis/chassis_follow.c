@@ -17,7 +17,11 @@ float ChassisFollowStep(ChassisFollow *s, float forward, float left, float relat
     if (!f && !l)
     {
         *s = (ChassisFollow){0};
-        return WrapPi(relative);
+        // 仅无按键跟随云台偏角加 ±10° 死区；超出后扣除死区边界，误差从零连续增长。
+        const float err = WrapPi(relative);
+        if (fabsf(err) <= FOLLOW_DEADZONE_RAD)
+            return 0.f;
+        return err - copysignf(FOLLOW_DEADZONE_RAD, err);
     }
     if (f != s->forward || l != s->left)
     {

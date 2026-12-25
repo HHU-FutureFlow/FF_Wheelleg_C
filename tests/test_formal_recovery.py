@@ -122,5 +122,5 @@ with TemporaryDirectory() as tmp:
     p.write_text(code,encoding="utf8")
     exe=p.with_suffix(".exe")
     subprocess.run(["gcc","-std=c11","-Wall","-Werror","-I",src,p,
-                    app/"debug_mode/recovery_path.c","-lm","-o",exe],check=True)
+                    src/"recovery_path.c","-lm","-o",exe],check=True)
     subprocess.run([exe],check=True)

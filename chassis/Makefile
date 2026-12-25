@@ -156,6 +156,8 @@ modules/daemon/daemon.c \
 modules/alarm/buzzer.c \
 application/debug_mode/yaw_compensation.c \
 application/debug_mode/gimbal_imu_rx.c \
+application/debug_mode/mouse_yaw_rx.c \
+application/debug_mode/yaw_home.c \
 application/debug_mode/vision_target_rx.c \
 application/gimbal/gimbal_yaw.c \
 application/gimbal/yaw_position.c \
