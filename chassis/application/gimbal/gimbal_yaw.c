@@ -11,6 +11,7 @@
 #endif
 #include "gimbal_imu_rx.h"
 #include "yaw_compensation.h"
+#include "yaw_ctrl.h"
 
 // 对正车头时的输出轴绝对位置，rad。滑环允许连续旋转。
 YAW_PARAM float yaw_zero_angle = 1.72408f; // 2026-12-25 重新实测：云台朝前时 yaw 电机原始 position=1.72408 rad
@@ -32,6 +33,94 @@ volatile float yaw_target_angle_deg; // 度数镜像，仅供 EP 显示/准度�
 volatile float yaw_speed_ref;
 volatile float yaw_torque;
 volatile DM_Motor_Measure_s yaw_motor_feedback;
+
+/* ===== ESO-LQR 控制律（yaw_ctrl：LQR + ESO + bias），与新架构控制律并存 ===== */
+volatile uint8_t yaw_ctrl_use_eso_lqr = 0; // 0=新架构(角度PID+速度PID+前馈+LESO)，1=ESO-LQR；EP 可在线切
+volatile float yaw_J = 0.005f;            // 转动惯量，kg·m^2（2026-12-23 台架整定）
+volatile float yaw_B = 1.1f;              // 等效粘性阻尼，N·m·s/rad（2026-12-23 台架估：正弦+速度方波）
+volatile float yaw_tau_c = 0.0f;          // 库仑摩擦幅值，N·m（ESO 开启时不叠加）
+volatile float yaw_omega_s = 0.05f;       // 库仑摩擦平滑速度，rad/s
+volatile float yaw_k_theta = 8.0f;        // 角度误差增益，N·m/rad（2026-12-23 台架整定）
+volatile float yaw_k_omega = 1.0f;        // 角速度误差增益，N·m/(rad/s)（2026-12-23 台架整定，2.0 失稳）
+volatile float yaw_k_i = 0.0f;            // 角度误差积分增益，N·m/(rad·s)
+volatile float yaw_i_limit = 0.0f;        // 角度误差积分限幅，rad·s（0=不限）
+volatile float yaw_theta_deadband = 0.0f; // 角度误差死区，rad（0=不用）
+volatile float yaw_eso_w0 = 20.0f;        // ESO 带宽，rad/s（0=ESO 关闭；2026-12-23 台架整定）
+volatile float yaw_eso_gain = 1.0f;       // ESO 补偿增益 k_eso（0~1）
+volatile float yaw_eso_limit = 2.0f;      // ESO 补偿限幅，N·m（0=不限）
+volatile float yaw_bias_ki = 0.0f;        // bias 积分增益，1/s
+volatile float yaw_bias_limit = 0.0f;     // bias 限幅，N·m（0=不限）
+volatile float yaw_bias_alpha = 0.2f;     // 测量力矩低通系数 0~1
+
+static YawCtrlState_t yaw_ctrl_state;    // 三个模块的运行状态
+static YawCtrlConfig_t yaw_ctrl_cfg;     // 三个模块的配置（每拍从上面 volatile 拷）
+static float eso_ref_prev_theta;         // 上一拍参考角（数值微分求参考角速度），rad
+static float eso_ref_prev_omega;         // 上一拍参考角速度（再差分求参考角加速度），rad/s
+static uint8_t eso_ref_prev_valid;       // 0=还没上一拍
+
+/* ESO-LQR 一个控制周期：参考角速度/角加速度由目标角数值微分得到（2 ms 一拍）。
+ * speed_ref_direct=1 时直接用 yaw_speed_ref 作参考角速度（台架 TEST_SPEED 模式）。 */
+static float YawEsoLqrStep(float theta, float omega, float tau_meas, uint8_t speed_ref_direct)
+{
+    float theta_ref = yaw_target_angle;
+    float omega_ref = 0.0f;
+    float alpha_ref = 0.0f;
+
+    if (speed_ref_direct)
+    {
+        theta_ref = theta;
+        omega_ref = yaw_speed_ref;
+        eso_ref_prev_valid = 0;
+    }
+    else if (eso_ref_prev_valid)
+    {
+        omega_ref = (theta_ref - eso_ref_prev_theta) / 0.002f;
+        alpha_ref = (omega_ref - eso_ref_prev_omega) / 0.002f;
+    }
+    if (!speed_ref_direct)
+    {
+        /* 目标角被直接改写（视觉/回正/测试）时会产生跳变，参考速度限幅取 yaw_speed_max */
+        const float lim = fmaxf(yaw_speed_max, 20.94f);
+        omega_ref = fmaxf(-lim, fminf(lim, omega_ref));
+        alpha_ref = fmaxf(-lim / 0.002f, fminf(lim / 0.002f, alpha_ref));
+        eso_ref_prev_theta = theta_ref;
+        eso_ref_prev_omega = omega_ref;
+        eso_ref_prev_valid = 1u;
+    }
+
+    yaw_ctrl_cfg.lqr.J = yaw_J;
+    yaw_ctrl_cfg.lqr.B = yaw_B;
+    yaw_ctrl_cfg.lqr.tau_c = yaw_tau_c;
+    yaw_ctrl_cfg.lqr.omega_s = yaw_omega_s;
+    yaw_ctrl_cfg.lqr.k_theta = yaw_k_theta;
+    yaw_ctrl_cfg.lqr.k_omega = yaw_k_omega;
+    yaw_ctrl_cfg.lqr.k_i = yaw_k_i;
+    yaw_ctrl_cfg.lqr.i_limit = yaw_i_limit;
+    yaw_ctrl_cfg.lqr.theta_deadband = yaw_theta_deadband;
+    yaw_ctrl_cfg.eso.w0 = yaw_eso_w0;
+    yaw_ctrl_cfg.eso.J = yaw_J;
+    yaw_ctrl_cfg.eso.B = yaw_B; // B 也接进 ESO 模型（β 已按带阻尼配）→ z3 只剩电机以外的力
+    yaw_ctrl_cfg.bias.ki = yaw_bias_ki;
+    yaw_ctrl_cfg.bias.limit = yaw_bias_limit;
+    yaw_ctrl_cfg.bias.tau_meas_alpha = yaw_bias_alpha;
+    yaw_ctrl_cfg.k_eso = yaw_eso_gain;
+    yaw_ctrl_cfg.tau_eso_limit = yaw_eso_limit;
+    yaw_ctrl_cfg.tau_max = yaw_torque_max;
+
+    YawCtrlOut_t ctrl_out;
+    const float torque = YawCtrl_Calc(&yaw_ctrl_state, &yaw_ctrl_cfg, theta, omega,
+                                      theta_ref, omega_ref, alpha_ref,
+                                      tau_meas, 0.002f, &ctrl_out);
+    yaw_speed_ref = omega_ref;
+#if GIMBAL_BENCH
+    yaw_angle_err = theta_ref - theta; // 沿用旧约定：目标 − 实际，rad
+    yaw_angle_err_deg = yaw_angle_err * 57.29577951f;
+    yaw_speed_err = omega_ref - omega;
+    yaw_pid_torque = ctrl_out.lqr.tau_p + ctrl_out.lqr.tau_d + ctrl_out.lqr.tau_i;
+#endif
+    yaw_debug_ff = ctrl_out.lqr.tau_ff; // 前馈合计（EP 可观）
+    return torque;
+}
 
 static DMMotorInstance *yaw_motor;
 static PIDInstance angle_pid, speed_pid;
@@ -66,6 +155,7 @@ void GimbalYawInit(void)
     PIDInit(&angle_pid, &pid);
     pid.MaxOut = pid.IntegralLimit = yaw_torque_max;
     PIDInit(&speed_pid, &pid);
+    YawCtrl_Init(&yaw_ctrl_state, 0.0f, 0.0f); // ESO-LQR 初始化（首帧反馈来了会再同步一次）
 }
 
 static void YawReset(float angle)
@@ -83,6 +173,8 @@ static void YawReset(float angle)
     yaw_speed_ref_deg = 0;
 #endif
     angle_pid.Last_Measure = angle;
+    YawCtrl_Reset(&yaw_ctrl_state, isfinite(angle) ? angle : 0.0f, 0.0f); // ESO-LQR 复位
+    eso_ref_prev_valid = 0;                                                // 参考微分历史清掉
 #if GIMBAL_BENCH
     yaw_pid_torque = yaw_angle_err = yaw_angle_err_deg = yaw_speed_err = 0;
     last_mouse_remote = 0;
@@ -230,7 +322,8 @@ void GimbalYawControl(void)
 #endif
     {
 #if GIMBAL_BENCH
-        if (test.mode == TEST_SPEED)
+        const uint8_t speed_open = test.mode == TEST_SPEED; // 台架速度波形：目标角速度直通，不过角度环
+        if (speed_open)
         {
             yaw_target_angle = feedback;
             yaw_speed_ref = fminf(max_speed, fmaxf(-max_speed, test.value));
@@ -258,47 +351,63 @@ void GimbalYawControl(void)
 #else
                 yaw_target_angle += rate * 0.002f;
 #endif
-            yaw_speed_ref = PIDCalculate(&angle_pid, feedback, yaw_target_angle);
+        }
+        if (yaw_ctrl_use_eso_lqr) // ===== ESO-LQR 控制律（原 yaw_ctrl），替代下面的角度/速度 PID + 前馈 + LESO =====
+        {
 #if GIMBAL_BENCH
-            if (rate_ready)
+            torque = YawEsoLqrStep(feedback, feedback_rate, sign * sample.torque, speed_open);
+#else
+            torque = YawEsoLqrStep(feedback, feedback_rate, sign * sample.torque, 0u);
+#endif
+        }
+        else
+        {
+#if GIMBAL_BENCH
+            if (!speed_open)
 #endif
             {
+                yaw_speed_ref = PIDCalculate(&angle_pid, feedback, yaw_target_angle);
 #if GIMBAL_BENCH
-                // 更新本地差分历史，外部速度可用时只替换输出，避免恢复时产生尖峰。
-                float ff = YawRateFFUpdate(yaw_target_angle, 3u);
-                const float gain = yaw_vision_vel_gain, limit = yaw_rate_ff_max;
-                if (vision.ff_valid && yaw_vision_vel_ff_enable == 1 &&
-                    yaw_rate_ff_enable == 1 && isfinite(vision.vel) &&
-                    isfinite(gain) && gain >= 0 && isfinite(limit) && limit > 0)
+                if (rate_ready)
+#endif
                 {
-                    ff = fmaxf(-limit, fminf(limit, gain * vision.vel));
-                    yaw_rate_ff_output = ff;
+#if GIMBAL_BENCH
+                    // 更新本地差分历史，外部速度可用时只替换输出，避免恢复时产生尖峰。
+                    float ff = YawRateFFUpdate(yaw_target_angle, 3u);
+                    const float gain = yaw_vision_vel_gain, limit = yaw_rate_ff_max;
+                    if (vision.ff_valid && yaw_vision_vel_ff_enable == 1 &&
+                        yaw_rate_ff_enable == 1 && isfinite(vision.vel) &&
+                        isfinite(gain) && gain >= 0 && isfinite(limit) && limit > 0)
+                    {
+                        ff = fmaxf(-limit, fminf(limit, gain * vision.vel));
+                        yaw_rate_ff_output = ff;
+                    }
+                    yaw_speed_ref += ff;
+#else
+                    yaw_speed_ref += YawRateFFUpdate(yaw_target_angle, 3u);
+#endif
+                    if (isfinite(yaw_speed_ref))
+                        yaw_speed_ref = fmaxf(-max_speed, fminf(max_speed, yaw_speed_ref));
                 }
-                yaw_speed_ref += ff;
-#else
-                yaw_speed_ref += YawRateFFUpdate(yaw_target_angle, 3u);
-#endif
-                if (isfinite(yaw_speed_ref))
-                    yaw_speed_ref = fmaxf(-max_speed, fminf(max_speed, yaw_speed_ref));
             }
-        }
-        torque = PIDCalculate(&speed_pid, feedback_rate, yaw_speed_ref);
+            torque = PIDCalculate(&speed_pid, feedback_rate, yaw_speed_ref);
 #if GIMBAL_BENCH
-        yaw_angle_err = yaw_target_angle - feedback;
-        yaw_angle_err_deg = yaw_angle_err * 57.29577951f;
-        yaw_speed_err = yaw_speed_ref - feedback_rate;
-        yaw_pid_torque = torque;
+            yaw_angle_err = yaw_target_angle - feedback;
+            yaw_angle_err_deg = yaw_angle_err * 57.29577951f;
+            yaw_speed_err = yaw_speed_ref - feedback_rate;
+            yaw_pid_torque = torque;
 #endif
 #if GIMBAL_BENCH
-        yaw_debug_ff = YawVisionComp(angle, speed, yaw_speed_ref,
-                                     vision.ff_valid ? vision.acc : NAN);
+            yaw_debug_ff = YawVisionComp(angle, speed, yaw_speed_ref,
+                                         vision.ff_valid ? vision.acc : NAN);
 #else
-        yaw_debug_ff = YawComp(angle, speed, yaw_speed_ref);
+            yaw_debug_ff = YawComp(angle, speed, yaw_speed_ref);
 #endif
-        yaw_debug_ff += YawAngleFeedforward(yaw_imu_angle_deg * 0.01745329252f,
-                                             yaw_speed_ref, gimbal_imu_online);
-        torque += yaw_debug_ff;
-        torque += YawLesoUpdate(feedback_rate, speed_source, gimbal_imu_online);
+            yaw_debug_ff += YawAngleFeedforward(yaw_imu_angle_deg * 0.01745329252f,
+                                                 yaw_speed_ref, gimbal_imu_online);
+            torque += yaw_debug_ff;
+            torque += YawLesoUpdate(feedback_rate, speed_source, gimbal_imu_online);
+        }
     }
 
 #if GIMBAL_BENCH
@@ -311,8 +420,8 @@ void GimbalYawControl(void)
         return;
     }
     const float applied = fminf(max_torque, fmaxf(-max_torque, torque));
-    // 饱和时各项贡献不可分，丢弃本次预测，下一拍重新对齐。
-    if (applied != torque)
+    // 饱和时各项贡献不可分，丢弃本次预测，下一拍重新对齐；ESO-LQR 模式下新架构 LESO 不参与。
+    if (yaw_ctrl_use_eso_lqr || applied != torque)
         YawLesoReset();
     else
         YawLesoRecord(applied, yaw_debug_ff);

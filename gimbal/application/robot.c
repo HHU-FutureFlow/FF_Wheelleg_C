@@ -17,6 +17,7 @@
 
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
 #include "shoot.h"
+#include "shoot_friction.h"
 #include "robot_cmd.h"
 #endif
 
@@ -40,6 +41,9 @@ void RobotInit()
 #ifdef GIMBAL_BOARD
     GimbalPitchInit();
     GimbalImuTxInit();
+#if SHOOT_FRICTION_ENABLE
+    ShootFrictionInit(); // 摩擦轮 N630 电调（CAN1：左 ID1 / 右 ID2）
+#endif
 #endif
     // ShootInit();
 #endif
@@ -65,6 +69,9 @@ void RobotTask()
 {
 #if defined(ONE_BOARD) || defined(GIMBAL_BOARD)
     RobotCMDTask();
+#if SHOOT_FRICTION_ENABLE
+    ShootFrictionTask(); // 摩擦轮 N630 电调：订阅 shoot_cmd → 目标转速
+#endif
     // GimbalTask();
     // ShootTask();
 #endif

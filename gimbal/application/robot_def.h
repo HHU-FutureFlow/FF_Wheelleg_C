@@ -93,6 +93,16 @@
 #define ONE_BULLET_DELTA_ANGLE 36    // 发射一发弹丸拨盘转动的距离,由机械设计图纸给出
 #define REDUCTION_RATIO_LOADER 19.0f // 2006拨盘电机的减速比,英雄需要修改为3508的19.0f
 #define NUM_PER_CIRCLE 10            // 拨盘一圈的装载量
+
+/* ===== 摩擦轮 N630 电调（云台板 application/shoot/shoot_friction.c，CAN1，VESC ID 左1/右2） =====
+ * SHOOT_FRICTION_ENABLE: 1=启用（RobotInit 建两个 N630 实例、RobotTask 跑 ShootFrictionTask）
+ * 目标转速为电机轴机械 deg/s（沿用 Omni-main 云台数值），按弹速档位选择 */
+#ifndef SHOOT_FRICTION_ENABLE
+#define SHOOT_FRICTION_ENABLE 0
+#endif
+#define FRICTION_SPEED_REF_15 5000.0f  // 15 m/s 档，电机轴 deg/s
+#define FRICTION_SPEED_REF_18 20000.0f // 18 m/s 档
+#define FRICTION_SPEED_REF_30 46000.0f // 30 m/s 档（未接裁判系统弹速时默认档）
 // 机器人底盘修改的参数,单位为mm(毫米)
 #define WHEEL_BASE 350              // 纵向轴距(前进后退方向)
 #define TRACK_WIDTH 300             // 横向轮距(左右平移方向)

@@ -55,6 +55,10 @@ const uint8_t dm4310_calibrated=1; // simulated controller only
 #define __disable_irq() ((void)0)
 #define __set_PRIMASK(mask) ((void)(mask))
 #include "yaw_position.c"
+#include "yaw_lqr.c"
+#include "yaw_eso.c"
+#include "yaw_bias.c"
+#include "yaw_ctrl.c"
 #include "gimbal_imu_rx.h"
 volatile uint8_t gimbal_imu_online=1;
 uint8_t gimbal_imu_restarted;
@@ -185,6 +189,14 @@ int main(void){
     const float hold=yaw_target_angle;
     yaw_imu_angle+=.2f;step();step();assert(yaw_target_angle==hold);
  }
+#endif
+#if !GIMBAL_BENCH
+ // 切到 ESO-LQR 控制律（yaw_ctrl_use_eso_lqr=1）：有限力矩、不撤力；切回后由下方 init_flag=0 流程恢复默认路径。
+ yaw_ctrl_use_eso_lqr=1;remote=1;stopped=0;rate=.5f;
+ yaw_imu_angle=0;yaw_imu_angle_deg=0;yaw_imu_speed_filtered=0;
+ step();step();step();
+ assert(m->stop_flag!=MOTOR_STOP && isfinite(m->pid_ref));
+ yaw_ctrl_use_eso_lqr=0;
 #endif
  YawPositionReset();stopped=0;remote=1;rate=.5f;
  m->measure.init_flag=0;
