@@ -7,6 +7,8 @@
 
 #include <math.h>
 
+#if SHOOT_FRICTION_ENABLE /* 与 friction_c620.c 的 C620 版二选一（同名 dbg_fric_* 变量不能同时定义） */
+
 /* ===== 电调侧对应配置（VESC Tool → App Settings → CAN） ===== */
 #define SHOOT_FRICTION_CAN_HANDLE (&hcan1) /* 云台板 CAN1（1 Mbps），电调 CAN baud 也要设 1M */
 #define SHOOT_FRICTION_VESC_ID_LEFT 1u
@@ -229,3 +231,5 @@ void ShootFrictionTask(void)
     if (shoot_pub != NULL)
         PubPushMessage(shoot_pub, (void *)&shoot_feedback_data);
 }
+
+#endif /* SHOOT_FRICTION_ENABLE */
