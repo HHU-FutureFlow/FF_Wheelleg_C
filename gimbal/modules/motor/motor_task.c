@@ -12,11 +12,10 @@ void MotorControlTask()
 {
     DJIMotorControl();
 
-#if CHASSIS_USE_N630_VESC
-    N630MotorControl();
-#else
+#if !CHASSIS_USE_N630_VESC
     PowerControl();
 #endif
+    N630MotorControl(); // N630 电调统一输出出口（云台板：摩擦轮 N630；未注册实例时无输出）
 
     // LKMotorControl();
 }

@@ -22,7 +22,8 @@ with TemporaryDirectory() as tmp:
         "-Wl,--gc-sections", "-I" + tmp, "-Imodules", "-Imodules/algorithm",
         "-Imodules/motor", "-Iapplication/chassis", "tests/control_math_test.c",
         "modules/algorithm/controller.c", "application/chassis/balance.c",
-        "application/chassis/VMC.c", "-lm", "-o", str(exe),
+        "application/chassis/VMC.c", "application/chassis/chassis_step_align.c",
+        "-lm", "-o", str(exe),
     ], cwd=ROOT, check=True)
     subprocess.run([str(exe)], check=True)
     print("Control tests passed")

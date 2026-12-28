@@ -93,6 +93,45 @@
 #define ONE_BULLET_DELTA_ANGLE 36    // 发射一发弹丸拨盘转动的距离,由机械设计图纸给出
 #define REDUCTION_RATIO_LOADER 19.0f // 2006拨盘电机的减速比,英雄需要修改为3508的19.0f
 #define NUM_PER_CIRCLE 10            // 拨盘一圈的装载量
+
+/* ===== 摩擦轮 C620 电调（云台板 application/shoot/friction_c620.c，CAN1，DJI 标准帧，C620 ID 左1/右4） =====
+ * FRICTION_C620_ENABLE: 1=启用（RobotInit 注册 M3508 实例、RobotTask 跑 FrictionC620Task）
+ * 目标转速为电机轴机械 deg/s（沿用 Omni-main 云台数值），按弹速档位选择 */
+#ifndef FRICTION_C620_ENABLE
+#define FRICTION_C620_ENABLE 1
+#endif
+#define FRICTION_SPEED_REF_15 5000.0f  // 15 m/s 档，电机轴 deg/s
+#define FRICTION_SPEED_REF_18 20000.0f // 18 m/s 档
+#define FRICTION_SPEED_REF_30 46000.0f // 30 m/s 档（未接裁判系统弹速时默认档）
+/* 单电调台架（当前只有一块 C620）：要创建的 C620 ID：0=左右都建(左1/右4)，1=只建左(ID1)，2=只建右(ID4) */
+#ifndef FRICTION_C620_SINGLE_ID
+#define FRICTION_C620_SINGLE_ID 0
+#endif
+/* 台架自动序列：置 1 时上电 5 s 后依次追第 1/2/3 档（FRICTION_SPEED_REF_15/18/30），每档 5 s 随后自动停止。
+ * 仅台架用，正式固件必须为 0（否则每次上电飞转） */
+#ifndef FRICTION_C620_TEST_SEQ
+#define FRICTION_C620_TEST_SEQ 0
+#endif
+/* 台架无遥控直通测试：非 0 时 FrictionC620Task 忽略 shoot_cmd，直接使能并输出该目标机械角速度（deg/s，= rpm×6）。
+ * 例：5000 = 833 rpm（第 1 档）；46000 = 7667 rpm（第 3 档，M3508 24V 空载约 54000）。正式联遥控后改回 0。 */
+#ifndef FRICTION_C620_TEST_DPS
+#define FRICTION_C620_TEST_DPS 0
+#endif
+
+/* ===== 摩擦轮 N630 电调（VESC 版，云台板 application/shoot/shoot_friction.c，CAN1，VESC ID 左1/右2） =====
+ * 与 C620 版二选一：两者同一套 dbg_fric_* / shoot_cmd 接口，不能同时打开 */
+#ifndef SHOOT_FRICTION_ENABLE
+#define SHOOT_FRICTION_ENABLE 0
+#endif
+/* 单电调台架（当前只有一块 N630 电调）：要创建的 VESC ID：0=左右都建(1/2)，1=只建左(ID1)，2=只建右(ID2) */
+#ifndef SHOOT_FRICTION_SINGLE_ID
+#define SHOOT_FRICTION_SINGLE_ID 1
+#endif
+/* 台架无遥控直通测试：非 0 时 ShootFrictionTask 忽略 shoot_cmd，直接使能并输出该目标电转速（ERPM=机械RPM×7）。
+ * 7000 ERPM = 机械 1000 rpm；正式联遥控后改回 0。 */
+#ifndef SHOOT_FRICTION_TEST_ERPM
+#define SHOOT_FRICTION_TEST_ERPM 7000
+#endif
 // 机器人底盘修改的参数,单位为mm(毫米)
 #define WHEEL_BASE 350              // 纵向轴距(前进后退方向)
 #define TRACK_WIDTH 300             // 横向轮距(左右平移方向)
