@@ -1,0 +1,26 @@
+{
+  "gpu": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A788) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+  "hardwareConcurrency": 32,
+  "platform": "Win32",
+  "pixelRatio": 1,
+  "browser": "159.0.4402.78",
+  "os": "win32 10.0.26300",
+  "cpu": "13th Gen Intel(R) Core(TM) i9-13980HX",
+  "testMethod": "Playwright 真实鼠标按住画布连续拖动 10s，rAF 帧间隔统计；压力场景为导入 200 节点/400 边并经双击进入",
+  "realMaxScene": "s_tasks",
+  "realMaxStats": {
+    "frames": 1671,
+    "p50": 6.1,
+    "p95": 6.2,
+    "max": 6.5,
+    "longTasks": 0
+  },
+  "stress200x400": {
+    "frames": 1620,
+    "p50": 6.1,
+    "p95": 6.2,
+    "max": 12.6,
+    "longTasks": 0
+  },
+  "idleAppRafRequestsIn1_5s": 0
+}

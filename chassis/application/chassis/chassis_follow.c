@@ -17,11 +17,7 @@ float ChassisFollowStep(ChassisFollow *s, float forward, float left, float relat
     if (!f && !l)
     {
         *s = (ChassisFollow){0};
-        // 仅无按键跟随云台偏角加 ±10° 死区；超出后扣除死区边界，误差从零连续增长。
-        const float err = WrapPi(relative);
-        if (fabsf(err) <= FOLLOW_DEADZONE_RAD)
-            return 0.f;
-        return err - copysignf(FOLLOW_DEADZONE_RAD, err);
+        return WrapPi(relative);
     }
     if (f != s->forward || l != s->left)
     {
@@ -62,5 +58,15 @@ float ChassisFollowTurn(float error, float target_lead, float dt)
     if (!(dt > 0) || !isfinite(error) || !isfinite(target_lead)) return 0;
     const float rate = WrapPi(error - target_lead) / dt;
     return fmaxf(-FOLLOW_MAX_WZ, fminf(FOLLOW_MAX_WZ, rate));
+}
+float ChassisFollowSmoothTurn(float error, float target_lead, float dt)
+{
+    // 用完整偏角决定速率上限，沿用原转向逻辑扣除已下发的航向增量。
+    const float x = fminf(fabsf(error) / FOLLOW_FULL_SPEED_RAD, 1.f);
+    const float smooth = x * x * (3.f - 2.f * x);
+    const float limit = FOLLOW_MAX_WZ * (FOLLOW_LINEAR_WEIGHT * x +
+                                        (1.f - FOLLOW_LINEAR_WEIGHT) * smooth);
+    const float rate = ChassisFollowTurn(error, target_lead, dt);
+    return fmaxf(-limit, fminf(limit, rate));
 }
 #endif

@@ -1,0 +1,202 @@
+{
+  "total": 39,
+  "passed": 39,
+  "failed": 0,
+  "results": [
+    {
+      "name": "视口 1920x1080 无横向溢出",
+      "ok": true,
+      "detail": "{\"sw\":1920,\"iw\":1920,\"cmdH\":64,\"footH\":32,\"inspW\":344}"
+    },
+    {
+      "name": "视口 1920x1080 零 JS/控制台错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "视口 1440x900 无横向溢出",
+      "ok": true,
+      "detail": "{\"sw\":1440,\"iw\":1440,\"cmdH\":64,\"footH\":32,\"inspW\":344}"
+    },
+    {
+      "name": "视口 1440x900 零 JS/控制台错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "视口 1366x768 无横向溢出",
+      "ok": true,
+      "detail": "{\"sw\":1366,\"iw\":1366,\"cmdH\":58,\"footH\":32,\"inspW\":344}"
+    },
+    {
+      "name": "视口 1366x768 零 JS/控制台错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "视口 390x844 无横向溢出",
+      "ok": true,
+      "detail": "{\"sw\":390,\"iw\":390,\"cmdH\":56,\"footH\":32,\"inspW\":390}"
+    },
+    {
+      "name": "视口 390x844 零 JS/控制台错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "手机端点选 0x315 后抽屉显示详情",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-首次打开默认正式、无选择、D=0",
+      "ok": true,
+      "detail": "{\"mode\":\"formal\",\"sel\":\"none\",\"d\":0,\"guide\":\"选一条帧，沿信号查看两端\"}"
+    },
+    {
+      "name": "A-云台板控制 Pitch（上幅）、底盘板控制 Yaw（下幅）",
+      "ok": true,
+      "detail": "{\"pitchAbove\":true,\"yawBelow\":true}"
+    },
+    {
+      "name": "A-点 Yaw 模块显示所属板与控制信息",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-点 Pitch 模块显示云台板",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-选 0x315 同屏看到发送、接收与方向",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-字段条在零截面旁展开",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-帧封装模式显示字节偏移",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-接收析出模式点字段只强调相关消费者",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-沿方向跨板追踪到底盘（D 变负）",
+      "ok": true,
+      "detail": "before=0.00 after=-1.15"
+    },
+    {
+      "name": "A-检查器列出 TX/RX/消费源码入口",
+      "ok": true,
+      "detail": "count=8"
+    },
+    {
+      "name": "A-定位到接收函数源码且 D 不被拉回",
+      "ok": true,
+      "detail": "dBefore=-1.15 dCode=-1.15"
+    },
+    {
+      "name": "A-源码摘录带真实行号高亮",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-Esc 从源码退回帧层而非总览",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-返回上一端恢复先前视点",
+      "ok": true,
+      "detail": "restored D=0.00"
+    },
+    {
+      "name": "A-一键总览回 D=0 且无选中",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "A-全程零 JS 错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B-切到调试固件 bench-gimbal 与明暗反转",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B-选 0x319 旁浮出关联帧 0x317",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B-点序号字段触发配对对齐高亮",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B-查看条件标注条件示意且说明角度保留与本地估算（非撤力）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "B-全程零 JS 错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-共有帧 0x315 切构建保持锁定（同 ID）",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-0x31D 为底盘向上发往云台",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-0x31D 自下向上追踪后 D>0 且焦点在 RX",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-切回正式留在同区域并提示当前路径未启用",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-正式下选 0x31B 不冒充成 0x312",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-一键总览随时恢复",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "C-全程零 JS 错误",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "减少动态效果：追踪瞬时完成且无脉冲动画",
+      "ok": true,
+      "detail": "d=-1.15"
+    },
+    {
+      "name": "键盘焦点可见轮廓",
+      "ok": true,
+      "detail": "solid 2px"
+    }
+  ]
+}

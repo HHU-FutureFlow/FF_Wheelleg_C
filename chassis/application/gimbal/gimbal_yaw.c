@@ -13,7 +13,7 @@
 #include "yaw_compensation.h"
 
 // 对正车头时的输出轴绝对位置，rad。滑环允许连续旋转。
-YAW_PARAM float yaw_zero_angle = 1.72408f; // 2026-12-25 重新实测：云台朝前时 yaw 电机原始 position=1.72408 rad
+YAW_PARAM float yaw_zero_angle = 0.466353416443f; // 2026-12-27 重装后重新摆正，EP 连读四次一致，原 1.72408 rad
 YAW_PARAM int8_t yaw_sign = 1;
 // 2026-12-23 上位机双前馈 60 s 达标 95.59%。台架角度 Kp 9→37，速度 Kp/Ki 0.74/0.18→0.98/0。
 YAW_PARAM float yaw_angle_kp = GIMBAL_BENCH ? 37.f : 9.f;

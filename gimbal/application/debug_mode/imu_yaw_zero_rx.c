@@ -51,6 +51,16 @@ static void ReceiveImuZero(CANInstance *can)
     __set_PRIMASK(mask);
 }
 
+float ImuYawZeroLastTarget(uint32_t *count)
+{
+    const uint32_t mask = __get_PRIMASK();
+    __disable_irq();
+    const float target = cmd_rx.target;
+    *count = imu_zero_rx_count;
+    __set_PRIMASK(mask);
+    return target;
+}
+
 void ImuYawZeroRxInit(void)
 {
     CAN_Init_Config_s cfg = {.can_handle = &hcan1, .tx_id = IMU_ZERO_DUMMY_TX,

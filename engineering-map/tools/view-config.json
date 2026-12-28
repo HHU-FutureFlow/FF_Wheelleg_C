@@ -1,0 +1,100 @@
+{
+  "busOrder": ["312", "31B", "317", "319", "315", "31D"],
+  "moduleBuilds": {
+    "input": { "formal": true, "bench": true },
+    "pitch": { "formal": true, "bench": true },
+    "imu": { "formal": true, "bench": true },
+    "vision": { "formal": false, "bench": true },
+    "drive": { "formal": true, "bench": false },
+    "yaw": { "formal": true, "bench": true },
+    "recovery": { "formal": true, "bench": false }
+  },
+  "moduleUnavailable": {
+    "vision": {
+      "formal": "正式固件的视觉数据走上位机 USB CDC VCP（VisionSend，非 CAN1），GIMBAL_BENCH 专用的视觉目标源模块在本构建未启用。",
+      "altFrames": ["315"]
+    },
+    "drive": {
+      "bench": "bench-gimbal 底盘不创建 StartCHASSISTASK / ChassisTask（chassis/application/robot_task.h:90 排除 GIMBAL_BENCH），因此轮腿 LQR/VMC 平衡环在本构建不运行；0x312 虽仍被解包但不驱动轮腿。",
+      "altFrames": ["312", "315"]
+    },
+    "recovery": {
+      "bench": "起立恢复状态机由 ChassisTask 1 kHz 调用，bench-gimbal 下 ChassisTask 未启动（收腿停车请使用独立的 Recovery 台架构建）。",
+      "altFrames": ["312"]
+    }
+  },
+  "buildTargets": {
+    "formal": {
+      "target": "formal",
+      "cmakeTarget": "basic_framework",
+      "note": "WHEELLEG_DEBUG_MODE=0、GIMBAL_BENCH=0、WHEELLEG_REMOTE_MODE=DBUS(2)。两板 CMake target 均为 basic_framework，formal 为文档视图名。"
+    },
+    "bench": {
+      "target": "bench-gimbal",
+      "cmakeTarget": "basic_framework",
+      "note": "两板 WHEELLEG_DEBUG_MODE=1、BENCH_TARGET=Gimbal（GIMBAL_BENCH=1）。bench-gimbal 是构建目录与脚本预设名，CMake target 仍为 basic_framework。本切换只改文档视图，不写板、不触发编译。"
+    }
+  },
+  "modulesPos": {
+    "input": {
+      "board": 1,
+      "x": 22,
+      "u": 0.76,
+      "en": "// OPERATOR INPUT",
+      "shortLabel": "操作意图输入",
+      "meta": "5 ms 任务 │ osDelay(5)"
+    },
+    "pitch": {
+      "board": 1,
+      "x": 35,
+      "u": 0.15,
+      "en": "PITCH SERVO",
+      "shortLabel": "俯仰控制 Pitch",
+      "meta": "2 ms 环 │ CAN2 DM4310"
+    },
+    "imu": {
+      "board": 1,
+      "x": 82,
+      "u": 0.52,
+      "en": "// BMI088 EKF",
+      "shortLabel": "云台姿态采集",
+      "meta": "1 kHz INS │ 0x315"
+    },
+    "vision": {
+      "board": 1,
+      "x": 49,
+      "u": 0.80,
+      "en": "SP / USB CDC",
+      "shortLabel": "视觉目标源",
+      "meta": "USB 快照入本板"
+    },
+    "drive": {
+      "board": -1,
+      "x": 24,
+      "u": 0.72,
+      "en": "LQR / VMC",
+      "shortLabel": "轮腿运动控制",
+      "meta": "1 kHz │ 平衡环"
+    },
+    "yaw": {
+      "board": -1,
+      "x": 58,
+      "u": 0.24,
+      "en": "// YAW SERVO",
+      "shortLabel": "偏航控制 Yaw",
+      "meta": "2 ms 环 │ 500 Hz"
+    },
+    "recovery": {
+      "board": -1,
+      "x": 80,
+      "u": 0.78,
+      "en": "RECOVERY",
+      "shortLabel": "起立停车保护",
+      "meta": "S0–S7 │ 1 kHz"
+    }
+  },
+  "about": {
+    "intro": "上半幅是云台板（俯仰 Pitch 电机、BMI088 IMU、遥控/键鼠输入都在本板闭环），下半幅是底盘板（Yaw 电机、轮腿 LQR/VMC 平衡与起立保护在本板闭环；Pitch 电机挂在云台侧 CAN2，不在底盘板上）。中间 CAN1 是双板零截面，真实板间帧号以切角按钮放在总线带上。",
+    "loreHtml": "<p><b>社区百科转录 / 设定背景（非官方原文直引）</b>：《明日方舟：终末地》的「再旅者」设定中，他们是从“最初的源石”的<b>内化宇宙</b>中意外<b>析出</b>的信息碎片形成的独立个体，继承记忆原型的部分特征，但以新的独立形态存在。另见玩家社区 PRTS 记录《中枢档案/再旅者》一类保密卷宗设定（来源：终末地 Wiki 社区收录 <a href='https://www.fz.wiki/wiki/PRTS%E8%AE%B0%E5%BD%95/%E4%B8%AD%E6%9E%A2%E6%A1%A3%E6%A1%88/%E5%86%8D%E6%97%85%E8%80%85' target='_blank' rel='noopener'>fz.wiki</a> 与百度百科词条转录；本图未引用任何游戏内截图或官方文案原文）。</p><p><b>本图的个人工程转译（本项目自定义设计）</b>：一条跨板 CAN 信号并不是“同一个变量在两板之间复制”。发送端的局部变量（<b>变量原型</b>）被量化、定标或复用后变成总线上的字节封装（<b>帧封装</b>）；接收端解包、校验有效期与序号后，又把它解释成自己的控制量（<b>接收析出</b>）。这就像信息从“内化宇宙”析出到新的载体：继承了原型，却有了新的形态与用途。</p><p><b>这帮助使用者看懂什么</b>：本工程里最容易误判的三件事恰好都发生在形态切换处——① 正式版鼠标 Yaw 复用 <code>0x312.yaw_speed_ref</code> 传累计角（rad），而摇杆模式同一字段是角速度（rad/s），若只看变量名或头文件注释会读错；② 台架视觉拆成 <code>0x317</code>（目标角+序号+使能，有 20 ms 心跳）与 <code>0x319</code>（前馈速度/加速度，只在新视觉帧成功发出 0x317 后紧跟发送）两帧，靠同一个 <code>seq</code> 在接收端重新配成一条目标，单看一帧会以为前馈每拍都到；③ <code>0x31D</code> 只在回正装载窗口上行发出，作用是改云台的 IMU 零点偏置 <code>ins_yaw_offset_deg</code>，并不是持续的底盘姿态回传。用「变量原型 / 帧封装 / 接收析出」三态切换，可以直接看到同一个字段在这三处怎样变形。</p>"
+  }
+}

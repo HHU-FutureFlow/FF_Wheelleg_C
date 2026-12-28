@@ -73,7 +73,8 @@ void RobotKeyboardUpdate(RobotKeyboard *s, Chassis_Ctrl_Cmd_s *cmd,
     float vx;
     const float error = ChassisFollowStep(&s->follow, f * scale, l * scale, relative, &vx);
     cmd->vx = vx;
-    cmd->wz = ChassisFollowTurn(error, lead, dt);
+    cmd->wz = (f || l) ? ChassisFollowTurn(error, lead, dt)
+                        : ChassisFollowSmoothTurn(error, lead, dt);
     if (f || l) cmd->rc_forward = CHASSIS_RC_FORWARD_DEFLECTED;
 }
 #endif

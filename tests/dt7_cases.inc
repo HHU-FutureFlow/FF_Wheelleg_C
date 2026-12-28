@@ -78,11 +78,24 @@ int main(void)
     assert(resolve(KEY(A),-PI/2).vx==1);
     assert(resolve(KEY(D),-PI/2).vx==-1);
     assert(resolve(0,-PI/2).wz<0 && !resolve(0,-PI/2).vx);
-    // 无按键跟随死区左右各 10°：±9° 不追，±12° 超出死区边界后满速（FOLLOW_MAX_WZ=4）追。
-    resolve(0,0);
-    assert(resolve(0,9*PI/180).wz==0 && resolve(0,-9*PI/180).wz==0);
+    // 无移动输入时正负对称，零点到 10° 严格递增，之后满速。
+    assert(resolve(0,0).wz==0);
+    float previous=0;
+    for(int i=1;i<=100;i++){
+        float angle=FOLLOW_FULL_SPEED_RAD*i/100.f;
+        float w=resolve(0,angle).wz;
+        assert(w>previous && w<=FOLLOW_MAX_WZ && fabsf(w+resolve(0,-angle).wz)<1e-5f);
+        previous=w;
+    }
+    assert(fabsf(resolve(0,PI/180).wz-.1984f)<1e-5f);
+    assert(fabsf(resolve(0,5*PI/180).wz-2.f)<1e-5f);
+    assert(resolve(0,FOLLOW_FULL_SPEED_RAD).wz==FOLLOW_MAX_WZ);
     assert(resolve(0,12*PI/180).wz==FOLLOW_MAX_WZ && resolve(0,-12*PI/180).wz==-FOLLOW_MAX_WZ);
-    // A/D 带键分支不加跟随死区，仍保持原对齐转向逻辑。
+    assert(ChassisFollowSmoothTurn(.1f,.1f,.001f)==0);
+    assert(ChassisFollowSmoothTurn(.1f,.11f,.001f)<0);
+    assert(ChassisFollowSmoothTurn(.1f,0,0)==0);
+    // 带键分支仍按原速率对齐。
+    assert(resolve(KEY(W),PI/180).wz==FOLLOW_MAX_WZ);
     assert(resolve(KEY(A),0).wz>0 && resolve(KEY(D),0).wz<0);
     resolve(0,0);
     assert(resolve(KEY(D),-PI/2).vx==-1);

@@ -13,6 +13,7 @@ void DebugModeTask(void) { RecoveryTestUpdate(osKernelSysTick()); }
 #include "vision_target_rx.h"
 #include "mouse_yaw_rx.h"
 #include "yaw_home.h"
+#include "yaw_calib_rx.h"
 #include "yaw_alignment.h"
 #include "yaw_test.h"
 
@@ -26,6 +27,7 @@ void DebugModeInit(void)
     VisionTargetRxInit();
     MouseYawRxInit();
     YawHomeInit();
+    YawCalibRxInit();
 }
 
 void DebugModeTask(void)
@@ -33,6 +35,7 @@ void DebugModeTask(void)
     static Chassis_Ctrl_Cmd_s cmd;
     ChassisCommandReceive(&cmd);
     GimbalImuRxUpdate();
+    YawCalibRxUpdate();
     GimbalYawControl();
     YawAlignmentUpdate(VisionBenchEnabled(), yaw_target_angle_deg, yaw_actual_angle_deg,
                        yaw_actual_speed, yaw_position_valid);
