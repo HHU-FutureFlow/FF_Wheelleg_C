@@ -125,6 +125,7 @@ if(WHEELLEG_DEBUG_MODE)
             application/debug_mode/pitch_test.c
             application/debug_mode/mouse_bench.c
             application/debug_mode/imu_yaw_zero_rx.c
+            application/debug_mode/yaw_calib_tx.c
             application/debug_mode/vision_target_tx.c
             application/debug_mode/pitch_alignment.c
             application/debug_mode/gimbal_wave.c

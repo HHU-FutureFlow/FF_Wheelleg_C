@@ -1,0 +1,17 @@
+{
+  "generatedAt": "2026-12-25T06:12:58.070Z",
+  "gitCommit": "3663836",
+  "gitFull": "3663836964e6abc3f2fb215df10ad09eb0b6e203",
+  "graphRevision": 5,
+  "graphHash": "ec94b0d43612",
+  "scenes": 14,
+  "nodes": 132,
+  "edges": 125,
+  "ports": 248,
+  "channels": 6,
+  "excerptCount": 132,
+  "missingFiles": [],
+  "out": "D:\\ALL PROJECTS\\RM2027\\Wheelleg\\FF_Wheelleg_C\\engineering-map\\双板工程地图.html",
+  "outBytes": 1475920,
+  "refFilesChecked": 40
+}

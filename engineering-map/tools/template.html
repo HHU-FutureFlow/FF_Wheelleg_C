@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN" data-ef-variant="standard" data-ef-accent="yellow" data-ef-paper="warm" data-ef-cut="standard" data-ef-ground="contours" data-ef-density="standard" data-ef-motion="calm" data-mode="formal" data-calm="false">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>双板工程地图 │ 轮腿 C 板</title>
+<!--
+  变体卡：自定义零截面（accent: yellow #FFFA00 / paper: warm #F3F1EA / cut: standard / ground: contours+grid / density: standard / motion: calm）
+  主视觉：云台（上）— CAN1 零截面 — 底盘（下）剖面，沿一条 CAN 帧追踪原型 → 封装 → 析出
+  页面类型：控制台（剖面交互）+ 阅读（右侧检查器）
+  本文件由 tools/engineering-map/build-map.mjs 自动生成，数据与渲染分离；请勿手工改 HTML 内嵌 JSON 后不跑生成脚本。
+  静态架构图：不连接设备，线路与动画不表示实时流量、在线状态或健康度。
+-->
+<style>/*__FONT_FACE__*/</style>
+<style>/*__VIEWER_CSS__*/</style>
+</head>
+<body>
+<div id="topstrip" class="tri-strip" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<header id="cmdbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"></span>
+    <div>
+      <div class="brand-eyebrow">// WHEELLEG</div>
+      <div class="brand-title">双板工程地图</div>
+    </div>
+  </div>
+  <div class="cmd-meta" id="cmd-meta" aria-label="工程元信息"></div>
+  <div class="cmd-right">
+    <div class="build-pill" aria-live="polite">
+      <span class="t">BUILD TARGET</span>
+      <span class="v" id="build-target-v">formal</span>
+    </div>
+    <div class="seg" role="group" aria-label="固件构建视图切换">
+      <button type="button" id="btn-formal" aria-pressed="true">正式固件</button>
+      <button type="button" id="btn-bench" aria-pressed="false">调试固件</button>
+    </div>
+    <button type="button" class="icon-btn" id="btn-calm" aria-pressed="false" title="减少动态效果（同时遵循系统设置）" aria-label="减少动态效果">稳</button>
+    <button type="button" class="icon-btn" id="btn-about" aria-label="图例与设计说明" title="图例与设计说明">?</button>
+  </div>
+</header>
+
+<div id="layout">
+  <section id="stage" aria-label="双板零截面剖面" tabindex="0">
+    <div id="world">
+      <div class="plane" id="plane-upper">
+        <div class="bg-layer" id="up-terrain"></div>
+        <div class="bg-layer" id="up-draft"></div>
+        <div class="bg-layer" id="up-grid"></div>
+        <div class="ghost-word" aria-hidden="true">GIMBAL</div>
+        <div id="upper-nodes"></div>
+        <button type="button" class="plate" id="plate-upper">
+          <span class="en">// 01 GIMBAL BOARD</span>
+          <span class="cn">云台板 <em id="plate-upper-d">+2</em></span>
+        </button>
+      </div>
+      <div class="plane" id="plane-lower">
+        <div class="bg-layer" id="low-terrain"></div>
+        <div class="bg-layer" id="low-draft"></div>
+        <div class="bg-layer" id="low-grid"></div>
+        <div class="ghost-word" aria-hidden="true">CHASSIS</div>
+        <div id="lower-nodes"></div>
+        <button type="button" class="plate" id="plate-lower">
+          <span class="en">// 02 CHASSIS BOARD</span>
+          <span class="cn">底盘板 <em id="plate-lower-d">−2</em></span>
+        </button>
+      </div>
+      <div id="axis-line" aria-hidden="true"></div>
+      <svg id="links-svg" aria-hidden="true"></svg>
+      <div id="cond-labels" aria-hidden="true"></div>
+      <div id="trace-legend" aria-hidden="true"></div>
+      <div id="bus-band" role="group" aria-label="CAN1 板间通信零截面">
+        <button type="button" class="bus-label" id="bus-label-btn" style="background:none;border:0;color:inherit;text-align:left;padding:0;cursor:pointer" title="回到零截面总览">
+          <span class="k">CAN 1</span>
+          <span class="v">零截面</span>
+        </button>
+        <div class="bus-ticks" aria-hidden="true"></div>
+        <div class="bus-frames" id="bus-frames"></div>
+        <div class="bus-ticks" aria-hidden="true"></div>
+        <div class="bus-end">
+          <button type="button" class="bus-reset" id="bus-overview" title="一键总览（Esc）">总览</button>
+        </div>
+      </div>
+      <div id="field-ribbon" role="region" aria-label="选中帧字段条"></div>
+      <div id="ruler" role="group" aria-label="空间深度标尺">
+        <div class="ruler-track" id="ruler-track"></div>
+        <div id="ruler-cursor" aria-hidden="true"></div>
+        <button type="button" class="ruler-fit" id="ruler-fit" title="适应画布并回到总览">适应</button>
+      </div>
+      <div id="scan-band" aria-hidden="true"></div>
+    </div>
+  </section>
+
+  <aside id="inspector" aria-label="检查器">
+    <button type="button" class="drawer-handle" id="drawer-handle" aria-expanded="true">
+      <span><span class="bar-grip" aria-hidden="true"></span><span id="drawer-label">检查器 · 拖动调整高度</span></span>
+      <span aria-hidden="true">▾</span>
+    </button>
+    <div class="insp-top">
+      <div class="insp-bar">
+        <span class="ef-eyebrow">// DEPTH</span>
+        <button type="button" class="cbtn small" id="btn-home">一键总览</button>
+      </div>
+      <div class="d-read">
+        <span class="d-num" id="d-readout">+0.00</span>
+        <div class="d-meta">
+          <div>空间深度 D</div>
+          <div>信息层级 <b style="display:inline" id="level-label">00 总览</b><span class="level-dots" id="level-dots" aria-hidden="true"><i class="on"></i><i></i><i></i><i></i></span></div>
+          <div id="d-zone">双板零截面 · 各半</div>
+        </div>
+      </div>
+      <nav id="breadcrumb" aria-label="阅读路径面包屑"></nav>
+    </div>
+    <div class="insp-scroll" id="insp-scroll"><div id="panel"></div></div>
+  </aside>
+</div>
+
+<footer id="statusbar">
+  <div id="status-left"></div>
+  <div class="hide-sm">静态架构 · 不连接设备 · 线路动画不表示实时流量</div>
+  <div class="hide-sm"><span id="hint-keys">↑↓ 深度 │ 点帧锁定 │ Esc 返回 │ 双击空白总览</span></div>
+</footer>
+
+<div class="sr-only" id="live-region" aria-live="polite"></div>
+
+<dialog id="about-dialog" aria-labelledby="about-title">
+  <div class="dlg-head">
+    <div>
+      <div class="ef-eyebrow">// MAP GUIDE</div>
+      <h2 id="about-title">图例、深度与设计说明</h2>
+    </div>
+    <button type="button" class="cbtn small" id="about-close">关闭</button>
+  </div>
+  <div class="dlg-body" id="about-body"></div>
+</dialog>
+
+<script type="application/json" id="map-project">/*__MAP_PROJECT__*/</script>
+<script type="application/json" id="map-config">/*__MAP_CONFIG__*/</script>
+<script>/*__LINEART_JS__*/</script>
+<script>/*__VIEWER_JS__*/</script>
+</body>
+</html>

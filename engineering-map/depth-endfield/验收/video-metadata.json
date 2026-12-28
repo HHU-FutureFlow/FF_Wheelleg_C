@@ -1,0 +1,29 @@
+[
+  {
+    "file": "录屏1-自由拖动与编辑.webm",
+    "bytes": 4532263,
+    "sha256": "7958891dbed89e9886ee839cf253fd963d33611fd133fc90842c20420396e640",
+    "duration": 11.96,
+    "width": 1440,
+    "height": 900,
+    "midpointFrame": "video-frames/录屏1-自由拖动与编辑-mid.png"
+  },
+  {
+    "file": "录屏2-LQR纵深打断与返回.webm",
+    "bytes": 6056585,
+    "sha256": "6059ed795e9f3318f6f726752ff1fa9853b5be2f3970caf17bc38c5f47335895",
+    "duration": 14.52,
+    "width": 1440,
+    "height": 900,
+    "midpointFrame": "video-frames/录屏2-LQR纵深打断与返回-mid.png"
+  },
+  {
+    "file": "录屏3-双向跨板与模式切换.webm",
+    "bytes": 5116549,
+    "sha256": "9354a27e06fa41653f28a33283de9871a2e8e77c7bc34ef8f724832da5da3c9a",
+    "duration": 13.6,
+    "width": 1440,
+    "height": 900,
+    "midpointFrame": "video-frames/录屏3-双向跨板与模式切换-mid.png"
+  }
+]

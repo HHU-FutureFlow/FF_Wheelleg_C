@@ -1,0 +1,73 @@
+{
+  "gitHeadShort": "3663836",
+  "gitBranch": "feat/gimbal-mouse-formal-1225",
+  "gitDirtyFiles": 43,
+  "generatedAt": "2026-12-25T08:40:53.111Z",
+  "graphHash": "4f5a777edeea0ce0",
+  "key": "4f5a777edeea0ce0",
+  "officialValidation": {
+    "valid": true,
+    "revision": 5,
+    "warnings": []
+  },
+  "standardExportReport": {
+    "standardGroupsCount": 3,
+    "routesWrittenToViewEdgesWaypoints": true,
+    "camerasWrittenToViewScenes": true,
+    "omittedRuntimeOnlyFields": [
+      "运行期轨迹追踪状态、悬停/字段预览状态、localStorage 内部键、测试鼠标轨迹",
+      "节点自定义 metadata 已保留在 model.metadata（符合 v2 自由 metadata 约束）"
+    ]
+  },
+  "driftFiles": [
+    "chassis/application/chassis/chassis.c",
+    "chassis/application/debug_mode/debug_mode.c",
+    "chassis/application/debug_mode/mouse_yaw_rx.c",
+    "chassis/application/debug_mode/vision_target_rx.c",
+    "chassis/application/debug_mode/yaw_home.c",
+    "chassis/application/debug_mode/yaw_test.c",
+    "chassis/application/gimbal/gimbal_yaw.c",
+    "gimbal/application/cmd/robot_cmd.c",
+    "gimbal/application/debug_mode/mouse_bench.c",
+    "gimbal/application/debug_mode/pitch_test.c",
+    "gimbal/application/debug_mode/vision_target_tx.c",
+    "gimbal/application/gimbal/gimbal_pitch.c"
+  ],
+  "driftPolicy": "主源码框展示 HEAD 基线行段以保持与 revision 5 字段表一致；工作区漂移处另附当前同行号片段供对照重核",
+  "revision": 5,
+  "scenes": 20,
+  "nodes": 157,
+  "ports": 302,
+  "edges": 160,
+  "sourceRanges": 159,
+  "driftRanges": 48,
+  "kBands": 8,
+  "channels": [
+    {
+      "id": "312",
+      "fields": 15
+    },
+    {
+      "id": "315",
+      "fields": 4
+    },
+    {
+      "id": "317",
+      "fields": 4
+    },
+    {
+      "id": "319",
+      "fields": 3
+    },
+    {
+      "id": "31B",
+      "fields": 4
+    },
+    {
+      "id": "31D",
+      "fields": 4
+    }
+  ],
+  "macLine": 298,
+  "htmlBytes": 1945826
+}

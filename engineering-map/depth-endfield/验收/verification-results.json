@@ -1,0 +1,422 @@
+{
+  "videoError": null,
+  "generatedAt": "2026-12-25T08:47:02.736Z",
+  "browser": "Microsoft Edge (Chromium) 159.0.4402.78",
+  "viewportBaseline": "1440x900",
+  "offlineUrl": "file:///D:/ALL%20PROJECTS/RM2027/Wheelleg/FF_Wheelleg_C/engineering-map/depth-endfield/index.html",
+  "passCount": 19,
+  "total": 19,
+  "pageErrors": [],
+  "externalRequests": [],
+  "videos": [
+    {
+      "file": "录屏1-自由拖动与编辑.webm",
+      "bytes": 4532263,
+      "sha256": "7958891dbed89e9886ee839cf253fd963d33611fd133fc90842c20420396e640",
+      "durationSec": 11.96,
+      "resolution": "1440x900",
+      "midpointFrame": "video-frames/录屏1-自由拖动与编辑-mid.png",
+      "continuousUnedited": true,
+      "mouseIndicator": true,
+      "recordedOnProductIndexSha256": "72507e03b3e710eaf648fef355a76242f5c19e07f9b22347ea6f22499f2d122b"
+    },
+    {
+      "file": "录屏2-LQR纵深打断与返回.webm",
+      "bytes": 6056585,
+      "sha256": "6059ed795e9f3318f6f726752ff1fa9853b5be2f3970caf17bc38c5f47335895",
+      "durationSec": 14.52,
+      "resolution": "1440x900",
+      "midpointFrame": "video-frames/录屏2-LQR纵深打断与返回-mid.png",
+      "continuousUnedited": true,
+      "mouseIndicator": true,
+      "recordedOnProductIndexSha256": "72507e03b3e710eaf648fef355a76242f5c19e07f9b22347ea6f22499f2d122b"
+    },
+    {
+      "file": "录屏3-双向跨板与模式切换.webm",
+      "bytes": 5116549,
+      "sha256": "9354a27e06fa41653f28a33283de9871a2e8e77c7bc34ef8f724832da5da3c9a",
+      "durationSec": 13.6,
+      "resolution": "1440x900",
+      "midpointFrame": "video-frames/录屏3-双向跨板与模式切换-mid.png",
+      "continuousUnedited": true,
+      "mouseIndicator": true,
+      "recordedOnProductIndexSha256": "72507e03b3e710eaf648fef355a76242f5c19e07f9b22347ea6f22499f2d122b"
+    }
+  ],
+  "screenshots": [
+    {
+      "name": "正式整机-1440x900.png",
+      "file": "screenshots/正式整机-1440x900.png"
+    },
+    {
+      "name": "0x315-字段与三态对照.png",
+      "file": "screenshots/0x315-字段与三态对照.png"
+    },
+    {
+      "name": "0x315-跨板抵达接收侧.png",
+      "file": "screenshots/0x315-跨板抵达接收侧.png"
+    },
+    {
+      "name": "调试整机-bench-gimbal.png",
+      "file": "screenshots/调试整机-bench-gimbal.png"
+    },
+    {
+      "name": "0x317-319配对与失配示意.png",
+      "file": "screenshots/0x317-319配对与失配示意.png"
+    },
+    {
+      "name": "0x31D正式关闭提示.png",
+      "file": "screenshots/0x31D正式关闭提示.png"
+    },
+    {
+      "name": "小屏手机390x844.png",
+      "file": "screenshots/小屏手机390x844.png"
+    },
+    {
+      "name": "小屏横屏844x390.png",
+      "file": "screenshots/小屏横屏844x390.png"
+    },
+    {
+      "name": "连线贴合回归-底盘板平移缩放后.png",
+      "file": "screenshots/连线贴合回归-底盘板平移缩放后.png"
+    },
+    {
+      "name": "云台聚焦-1440x900.png",
+      "file": "screenshots/云台聚焦-1440x900.png"
+    },
+    {
+      "name": "底盘聚焦-1440x900.png",
+      "file": "screenshots/底盘聚焦-1440x900.png"
+    },
+    {
+      "name": "运动控制-s_drive.png",
+      "file": "screenshots/运动控制-s_drive.png"
+    },
+    {
+      "name": "矩阵选中单元-0x4.png",
+      "file": "screenshots/矩阵选中单元-0x4.png"
+    },
+    {
+      "name": "矩阵单侧封锁跳过列.png",
+      "file": "screenshots/矩阵单侧封锁跳过列.png"
+    }
+  ],
+  "results": [
+    {
+      "id": "T01",
+      "name": "自由平移（50/100/200%，多场景、空格与中键）",
+      "status": "通过",
+      "durationMs": 8396,
+      "details": {
+        "testedDrags": 33,
+        "note": "真实鼠标滚轮调整至目标缩放附近后测试，误差全部 ≤2 CSS px",
+        "records": [
+          {
+            "sid": "root",
+            "z": 0.55,
+            "delta": [
+              90,
+              0
+            ]
+          },
+          {
+            "sid": "root",
+            "z": 0.55,
+            "delta": [
+              0,
+              -65
+            ]
+          },
+          {
+            "sid": "root",
+            "z": 0.55,
+            "delta": [
+              -75,
+              58
+            ]
+          },
+          {
+            "sid": "root",
+            "z": 0.97,
+            "delta": [
+              90,
+              0
+            ]
+          },
+          {
+            "sid": "root",
+            "z": 0.97,
+            "delta": [
+              0,
+              -65
+            ]
+          },
+          {
+            "sid": "root",
+            "z": 0.97,
+            "delta": [
+              -75,
+              58
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "T02",
+      "name": "节点换位、越界续拖、刷新恢复与防串扰",
+      "status": "通过",
+      "durationMs": 5097,
+      "details": {
+        "movedPosition": {
+          "x": 790.4899876292158,
+          "y": 104.52439024390243,
+          "w": 940,
+          "h": 200
+        },
+        "persistedAfterReload": true
+      }
+    },
+    {
+      "id": "T03",
+      "name": "指针锚点缩放、小地图视口框、适应与搜索返回",
+      "status": "通过",
+      "durationMs": 1749,
+      "details": {
+        "anchorErrorPx": 0.056
+      }
+    },
+    {
+      "id": "T04",
+      "name": "框选、组移动、折叠展开、尺寸、端口、接线与多折点历史",
+      "status": "通过",
+      "durationMs": 2710,
+      "details": {
+        "portConnected": {
+          "o": "e_input_cmd_output",
+          "i": "e_aux_imu_input",
+          "ox": 845.5513305664062,
+          "oy": 309.3881072998047,
+          "ix": 895.0976257324219,
+          "iy": 333.38710021972656
+        },
+        "waypointsBefore": 0,
+        "waypointsAfter3Insert": 3,
+        "singleUndoRestoredDrag": true
+      }
+    },
+    {
+      "id": "T05",
+      "name": "任意层递归、跨层接线、多格式往返、冲突与坏包回滚",
+      "status": "通过",
+      "durationMs": 2720,
+      "details": {
+        "maxCreatedDepth": "7 层新子图（scenePath 长度 ≥8）",
+        "formats": [
+          "完整包往返",
+          "标准图 v2 往返",
+          "旧 depth 布局",
+          "冲突包两种策略",
+          "坏包拒绝",
+          "所有权环拒绝"
+        ]
+      }
+    },
+    {
+      "id": "T06",
+      "name": "LQR 稳定纵深路径、真实源码与相机/位置恢复",
+      "status": "通过",
+      "durationMs": 5081,
+      "details": {
+        "path": [
+          "root",
+          "d_lower",
+          "s_drive",
+          "feedback",
+          "multiply",
+          "mac"
+        ],
+        "sourceLines": "L291–300",
+        "restoredCamera": true,
+        "preservedMovedBoard": true
+      }
+    },
+    {
+      "id": "T07",
+      "name": "矩阵数学语义：[0,4]、[2,8]、单侧封锁、摆腿与离线输入",
+      "status": "通过",
+      "durationMs": 1522,
+      "details": {
+        "wheelScale": "wheel_theta_scale @ j=4..7",
+        "hipScale": "hip_pitch_scale @ j=8..9",
+        "leftMask": "左轮 Tw 跳过且右轮 j<4 不参与；左髋 air_pid，均非 K=0"
+      }
+    },
+    {
+      "id": "T08",
+      "name": "动画 25/50/75% 中断反向、反复进出与减弱动效终态一致",
+      "status": "通过",
+      "durationMs": 5036,
+      "details": {
+        "interruptedAtMs": [
+          80,
+          180,
+          300
+        ],
+        "rapidTransitions": 20,
+        "residueNodes": 0
+      }
+    },
+    {
+      "id": "T09",
+      "name": "空间深度 D 与信息层级 L 独立、关背景线稿不丢编辑",
+      "status": "通过",
+      "durationMs": 2448,
+      "details": {
+        "dGimbalFocus": 2,
+        "dPitch": 2.13,
+        "dChassisFocus": -2,
+        "horizontalPanDChange": 0
+      }
+    },
+    {
+      "id": "T10",
+      "name": "0x315 字段锁定、同步字节、跨板前进、Yaw 与源码返回",
+      "status": "通过",
+      "durationMs": 2933,
+      "details": {
+        "tx": "GimbalImuTxSend",
+        "rx": "ReceiveImu / GimbalImuRxUpdate",
+        "consumer": "yaw",
+        "returnedD": 0
+      }
+    },
+    {
+      "id": "T11",
+      "name": "0x317/0x319 语义配对、同序号与失配回退示意",
+      "status": "通过",
+      "durationMs": 2215,
+      "details": {
+        "pairOffsets": "seq @4–5 vs @0–1",
+        "anglePath": "solid retained",
+        "ffPath": "dashed local estimate"
+      }
+    },
+    {
+      "id": "T12",
+      "name": "锁定跨模式保持、0x31D 向上反向与正式缺失解释",
+      "status": "通过",
+      "durationMs": 3552,
+      "details": {
+        "upwardD": [
+          -2,
+          2.23
+        ],
+        "formalCameraUnchanged": true,
+        "lockKept": "31D"
+      }
+    },
+    {
+      "id": "T13",
+      "name": "0x312 六片、台架接收门控、0x31B 字段读取差异与反查",
+      "status": "通过",
+      "durationMs": 1580,
+      "details": {
+        "fragments": 6,
+        "wrapperBytes": 42,
+        "bench312": "解包但运动字段无执行消费者",
+        "reverseTraceNodes": true
+      }
+    },
+    {
+      "id": "T14",
+      "name": "全工程两模式遍历、边界与所有权校验、覆盖矩阵输出",
+      "status": "通过",
+      "durationMs": 20659,
+      "details": {
+        "visited": {
+          "formal": 20,
+          "bench": 20
+        },
+        "embeddedRefs": "160/160",
+        "modelCounts": {
+          "scenes": 20,
+          "nodes": 157,
+          "ports": 302,
+          "edges": 160
+        },
+        "isolatedNonBoundary": 3,
+        "coverageFile": "工程覆盖矩阵.json"
+      }
+    },
+    {
+      "id": "T15",
+      "name": "桌面三档、小屏/横屏触控、抽屉滚动、键盘焦点与减弱动效",
+      "status": "通过",
+      "durationMs": 4858,
+      "details": {
+        "viewports": [
+          "1920x1080",
+          "1440x900",
+          "1280x720",
+          "390x844 touch",
+          "844x390 touch"
+        ],
+        "reducedMotionInstant": true
+      }
+    },
+    {
+      "id": "T16",
+      "name": "性能基准、压力 200/400、50 次切换与静止无后台循环",
+      "status": "通过",
+      "durationMs": 43939,
+      "details": {
+        "browser": "159.0.4402.78",
+        "gpu": "ANGLE (Intel, Intel(R) UHD Graphics (0x0000A788) Direct3D11 vs_5_0 ps_5_0, D3D11)",
+        "realMaxScene": "s_tasks",
+        "realMaxP95ms": 6.2,
+        "stress200x400P95ms": 6.2,
+        "idleRaf": 0,
+        "referenceNote": "无 GPU 硬件遥测声明，以上为本参考机实测帧间隔"
+      }
+    },
+    {
+      "id": "T17",
+      "name": "断网离线、中文空格路径、存储失败导出、恶意注释与 XSS 防护",
+      "status": "通过",
+      "durationMs": 2497,
+      "details": {
+        "externalRequests": 0,
+        "fontSairaLoaded": true,
+        "storageFailureExportWorked": true,
+        "xssExecuted": false
+      }
+    },
+    {
+      "id": "T18",
+      "name": "连线端口贴合与防甩线专项回归（用户反馈显示 bug）",
+      "status": "通过",
+      "durationMs": 15700,
+      "details": {
+        "auditsRun": 68,
+        "maxPortErrorPx": 1.751,
+        "runawayPaths": 0,
+        "nonOrthogonalAutoSegments": 0
+      }
+    },
+    {
+      "id": "T19",
+      "name": "动效专项：选中向外传递、进出桥接、快门与可中断/弱动效",
+      "status": "通过",
+      "durationMs": 7787,
+      "details": {
+        "pulsePropagationFinite": true,
+        "yellowScaleBoxRemoved": true,
+        "maxPortBridgeFlights": 4,
+        "modeCameraDelta": 0,
+        "reducedMotionAnimations": 0
+      }
+    }
+  ],
+  "indexHtmlSha256": "72507e03b3e710eaf648fef355a76242f5c19e07f9b22347ea6f22499f2d122b"
+}

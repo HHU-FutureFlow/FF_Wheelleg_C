@@ -1,0 +1,16 @@
+{
+  "name": "wheelleg-dual-board-map-depth-endfield",
+  "version": "0.2.0-candidate",
+  "private": true,
+  "type": "module",
+  "description": "轮腿双板工程地图候选版：离线单文件构建、编辑核心、LQR 矩阵与 CAN1 工程证据",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node verify.mjs",
+    "test:no-video": "node verify.mjs --no-video"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.1"
+  },
+  "engines": { "node": ">=20" }
+}

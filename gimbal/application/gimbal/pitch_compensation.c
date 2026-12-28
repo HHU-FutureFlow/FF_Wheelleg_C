@@ -3,25 +3,24 @@
 
 PITCH_PARAM uint8_t pitch_ff_enable = 1;
 PITCH_PARAM uint8_t pitch_ff_accel_enable = 1;
-// 2026-12-25 双前馈 0/0→1.09/0.0118，重力系数 +0.11/+0.11→-0.10/-0.26。
-// 配合双环新参数，2 s、±0.51 rad 正弦两轮 P95 均为 0.54°。上仰为正。
-PITCH_PARAM float pitch_rate_ff_gain = 1.09f;
-PITCH_PARAM float pitch_target_inertia = 0.0118f;
-PITCH_PARAM float pitch_ff_g_sin = -0.10f;
-PITCH_PARAM float pitch_ff_g_cos = -0.26f;
-PITCH_PARAM float pitch_ff_friction = 0.255f;
+// 2026-12-27 M 组目标惯量仅用于轨迹前馈，限位刹车独立使用 pitch_brake_inertia。
+PITCH_PARAM float pitch_rate_ff_gain = 1.19f;
+PITCH_PARAM float pitch_target_inertia = 0.0178f;
+PITCH_PARAM float pitch_ff_g_sin = -0.095f;
+PITCH_PARAM float pitch_ff_g_cos = -0.205f;
+PITCH_PARAM float pitch_ff_friction = 0.11f;
 PITCH_PARAM float pitch_ff_friction_hi = 0.f;
 PITCH_PARAM float pitch_ff_friction_lo = 0.f;
 PITCH_PARAM float pitch_ff_friction_b = 0.f;
 PITCH_PARAM float pitch_ff_kick_torque = 0.f;
 PITCH_PARAM float pitch_ff_kick_decay_tau_s = 0.05f;
-PITCH_PARAM float pitch_ff_velocity = 0.f;
+PITCH_PARAM float pitch_ff_velocity = 0.017f;
 PITCH_PARAM float pitch_ff_inertia = 0.f;
 PITCH_PARAM float pitch_reverse_torque = 0.f;
 PITCH_PARAM float pitch_reverse_time_s = 0.05f;
-PITCH_PARAM float pitch_brake_gain = 0.f;
-PITCH_PARAM float pitch_brake_extra_max = 0.f;
-PITCH_PARAM float pitch_zero_damping = 0.f;
+PITCH_PARAM float pitch_brake_gain = 0.48f;
+PITCH_PARAM float pitch_brake_extra_max = 1.0f;
+PITCH_PARAM float pitch_zero_damping = 0.3f;
 volatile float pitch_debug_ff = 0.f;
 
 // 500 Hz，方向记忆跨过零速死区，保证正弦过零也能识别换向。

@@ -128,6 +128,7 @@ if(WHEELLEG_DEBUG_MODE)
             application/debug_mode/yaw_test.c
             application/debug_mode/mouse_yaw_rx.c
             application/debug_mode/yaw_home.c
+            application/debug_mode/yaw_calib_rx.c
             application/debug_mode/vision_target_rx.c
             application/debug_mode/gimbal_wave.c
             application/debug_mode/yaw_alignment.c

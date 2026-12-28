@@ -33,6 +33,7 @@
 #include "sp_protocol.h"
 #include "vision_target_tx.h"
 #include "imu_yaw_zero_rx.h"
+#include "yaw_calib_tx.h"
 #endif
 
 // 速度滤波、陷波与前馈均按 2 ms 设计。
@@ -150,6 +151,7 @@ __attribute__((noreturn)) void StartINSTASK(void const *argument)
         }
 #if GIMBAL_BENCH
         VisionTargetUpdate(att->Pitch, att->Yaw, att->Gyro[Z], pitch_deg, att->Gyro[Y]);
+        YawCalibTxStep(BMI088LastReadValid());
 #else
         VisionSend();
 #endif

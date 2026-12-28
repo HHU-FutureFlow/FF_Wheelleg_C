@@ -20,7 +20,7 @@ def run():
             encoding='utf8')
         (stubs / 'ins_task.h').write_text(
             '#pragma once\n#include <stdint.h>\nextern volatile float ins_yaw_offset_deg;\n'
-            'typedef struct { float YawTotalAngle; } StubQekf_t;\nextern StubQekf_t QEKF_INS;\n',
+            'typedef struct { float YawTotalAngle, Yaw; } StubQekf_t;\nextern StubQekf_t QEKF_INS;\n',
             encoding='utf8')
         (stubs / 'bsp_can.h').write_text(
             '#pragma once\n#include <stdint.h>\n'
@@ -33,6 +33,10 @@ def run():
             '#define __get_PRIMASK() mock_get_primask()\n#define __disable_irq() mock_disable_irq()\n'
             '#define __set_PRIMASK(m) mock_set_primask(m)\n'
             'uint32_t mock_get_primask(void);\nvoid mock_disable_irq(void);\nvoid mock_set_primask(uint32_t m);\n',
+            encoding='utf8')
+
+        (stubs / 'gimbal_imu_tx.h').write_text(
+            '#pragma once\nstatic uint8_t busy;\nstatic uint8_t GimbalImuCommandIsBusy(void){return busy;}\n',
             encoding='utf8')
 
         main_c = r'''
@@ -77,6 +81,8 @@ uint8_t CANTransmit(CANInstance *c, float t){
 #define wrap_deg180 wrap_deg180_rx
 #include "imu_yaw_zero_rx.c"
 #undef wrap_deg180
+#include "yaw_calib_tx.c"
+#include "yaw_calib_rx.c"
 
 volatile float ins_yaw_offset_deg;
 StubQekf_t QEKF_INS;
@@ -222,6 +228,48 @@ int main(void){
     assert(yaw_home_state == 1);
     assert(YawHomeStep(0, sim_fb, sim_theta, 0.f, 1, 0, &out_t2) == YAW_HOME_CTRL_NORMAL);
     assert(yaw_home_state == 3 && yaw_home_fault == 1);
+
+    // 真实收发模块经模拟 CAN 环回，缺页、忙碌或无效采样不能刷新时间。
+    YawCalibTxInit();
+    YawCalibRxInit();
+    YawCalibRxUpdate();
+    assert(!yaw_calib_online && yaw_calib_age_ms == UINT32_MAX);
+    QEKF_INS.Yaw = -132.25f;
+    ins_yaw_offset_deg = 720.5f;
+    imu_zero_smooth_deg = -33.25f;
+    cmd_rx.target = 17.5f;
+    imu_zero_rx_count = 70001;
+    tick_ms += 50;
+    YawCalibTxStep(1);
+    YawCalibTxStep(1);
+    YawCalibRxUpdate();
+    assert(!yaw_calib_online);
+    tick_ms += 50;
+    QEKF_INS.Yaw = 57.25f;
+    YawCalibTxStep(1);
+    YawCalibRxUpdate();
+    assert(!yaw_calib_online);
+    YawCalibTxStep(1);
+    YawCalibTxStep(1);
+    YawCalibRxUpdate();
+    assert(yaw_calib_online && yaw_calib_age_ms == 0);
+    assert(yaw_imu_raw_deg == 57.25f && yaw_imu_offset_deg == 720.5f);
+    assert(yaw_imu_zero_target_deg == 17.5f && yaw_imu_zero_smooth_deg == -33.25f);
+    assert(yaw_imu_zero_rx_count == 70001);
+    tick_ms += 50;
+    busy = 1;
+    for(int i=0;i<3;++i) YawCalibTxStep(1);
+    busy = 0;
+    tick_ms += 50;
+    QEKF_INS.Yaw = NAN;
+    for(int i=0;i<3;++i) YawCalibTxStep(1);
+    tick_ms += 50;
+    YawCalibRxUpdate();
+    assert(!yaw_calib_online && yaw_calib_age_ms == 150 && yaw_imu_raw_deg == 57.25f);
+    QEKF_INS.Yaw = -180.f;
+    for(int i=0;i<3;++i) YawCalibTxStep(1);
+    YawCalibRxUpdate();
+    assert(yaw_calib_online && yaw_imu_raw_deg == -180.f);
 
     printf("test_yaw_home OK\n");
     return 0;

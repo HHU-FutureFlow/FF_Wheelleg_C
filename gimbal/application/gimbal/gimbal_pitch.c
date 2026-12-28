@@ -23,16 +23,14 @@ volatile float pitch_target_angle = 0.0f;      // pitch 目标角度，rad（水
 // 2026-12-21 台架实测：上仰时原始角减小，反馈和输出统一取反。
 PITCH_PARAM float pitch_zero_angle = -2.682f;
 PITCH_PARAM int8_t pitch_sign = -1;
-// 2026-12-22 IMU 双环实测配置。3 s 角度方波的 ±0.5° 时间达标率为 79.56%。
-// 2026-12-25 正弦台架：外环 Kp 17→40，两环 Ki 0.2/0.021→0。配合双前馈，
-// 2 s、1 s、0.5 s 的 P95 为 0.54°、0.27°、0.40°。正式遥控手感待实测。
-PITCH_PARAM float pitch_angle_kp = 40.0f;
+// 2026-12-27 紧固连杆后采用 M 组，台架 ±10°、2 Hz 正弦板载 P90 为 0.40° / 0.38°。
+PITCH_PARAM float pitch_angle_kp = 32.0f;
 PITCH_PARAM float pitch_angle_ki = 0.0f;
 PITCH_PARAM float pitch_angle_kd = 0.0f;          // 角度环 Kd
-PITCH_PARAM float pitch_speed_kp = 0.7f;          // 速度环 Kp（台架定稿统一，原正式 0.5；勿超 ~0.8 防 47 Hz 共振）
+PITCH_PARAM float pitch_speed_kp = 0.51f;
 PITCH_PARAM float pitch_speed_ki = 0.0f;
-PITCH_PARAM float pitch_speed_kd = 0.0021f;
-PITCH_PARAM float pitch_angle_max_speed = 3.0f;  // 外环限速 rad/s（台架定稿统一，原正式 2.0）
+PITCH_PARAM float pitch_speed_kd = 0.0015f;
+PITCH_PARAM float pitch_angle_max_speed = 2.84f;
 /* 2026-12-25 用户确认：Pitch 限矩正式与台架统一为 7 N·m（原正式 2 N·m、台架 7 N·m）。
  * 台架鼠标调参在该限矩下定稿；正式版 PITCH_PARAM 仍为 const，修改需重编译烧录。
  * 机械端点截断与 PitchBrake 限位刹车逻辑不变，限矩只约束闭环+前馈总力矩。 */

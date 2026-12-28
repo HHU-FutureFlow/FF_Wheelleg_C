@@ -114,6 +114,11 @@ int main(void){
  output_ok=0; step(); assert(yaw_angle_err_deg==0 && m->stop_flag==MOTOR_STOP);
  yaw_imu_speed_filtered=0; m->measure.velocity=0;
 #endif
+ // 重装后正前方原始读数，独立核对零位及符号。
+ YawPositionReset();
+ remote=0;stopped=1;rate=0;m->measure.init_flag=1;
+ m->measure.position=m->measure.total_position=.466353416443f;
+ step();assert(yaw_position_valid && fabsf(yaw_actual_angle)<1e-6f);
  // 台架解锁保持当前位置，正式版按最短偏角回正。两版都须跨车尾及 25 rad 量程边界。
  for(int dir=-1;dir<=1;dir+=2){
     YawPositionReset();
@@ -288,19 +293,23 @@ int main(void){
 #endif
  AX_ff_friction=0; AX_ff_kick_torque=0;
  AX_ff_g_sin=AX_ff_g_cos=0;
+#ifdef TEST_PITCH
+ pitch_ff_velocity=pitch_zero_damping=pitch_brake_gain=pitch_brake_extra_max=0;
+#endif
 #else
 #ifdef TEST_PITCH
- assert(pitch_angle_kp==40 && pitch_angle_ki==0 && pitch_speed_kp==.7f && pitch_speed_ki==0 && pitch_speed_kd==.0021f);
- assert(pitch_angle_max_speed==3 && pitch_sign==-1 && pitch_zero_angle==-2.682f);
+ assert(pitch_angle_kp==32 && pitch_angle_ki==0 && pitch_speed_kp==.51f && pitch_speed_ki==0 && pitch_speed_kd==.0015f);
+ assert(pitch_angle_max_speed==2.84f && pitch_sign==-1 && pitch_zero_angle==-2.682f);
  assert(pitch_torque_max==7 && pitch_limit_min==-.56119f && pitch_limit_max==.62520f);
  assert(pitch_ff_inertia==0 && pitch_brake_inertia==.0118f && pitch_brake_load==.47f);
- assert(pitch_ff_g_cos==-.26f && pitch_ff_g_sin==-.10f && pitch_ff_friction==.255f);
- assert(pitch_rate_ff_gain==1.09f && pitch_target_inertia==.0118f);
+ assert(pitch_ff_g_cos==-.205f && pitch_ff_g_sin==-.095f && pitch_ff_friction==.11f);
+ assert(pitch_ff_velocity==.017f && pitch_brake_gain==.48f && pitch_brake_extra_max==1 && pitch_zero_damping==.3f);
+ assert(pitch_rate_ff_gain==1.19f && pitch_target_inertia==.0178f);
  assert(PitchRateFF(.3f,NAN,3)==.3f);
- assert(fabsf(PitchRateFF(.3f,1,3)-1.39f)<1e-5f);
+ assert(fabsf(PitchRateFF(.3f,1,3)-1.49f)<1e-5f);
  assert(PitchRateFF(1,3,3)==3 && PitchRateFF(-1,-3,3)==-3);
- assert(fabsf(PitchComp(0,0,0,10)+.142f)<1e-5f);
- assert(fabsf(PitchComp(0,0,0,NAN)+.26f)<1e-5f);
+ assert(fabsf(PitchComp(0,0,0,10)+.027f)<1e-5f);
+ assert(fabsf(PitchComp(0,0,0,NAN)+.205f)<1e-5f);
  PitchCompReset();
  stopped=0;rate=0;imu_pitch=8;
  step();assert(pitch_target_angle==0 && m->stop_flag==MOTOR_STOP);
@@ -355,7 +364,7 @@ int main(void){
  AX_ff_velocity=1;step();assert(fabsf(AX_debug_ff-AX_sign*0.4f)<1e-5f);
  AX_ff_velocity=0; AX_wave_speed_amp=50; AX_speed_kp=5;step();
 #ifdef TEST_PITCH
- assert(fabsf(SPEED_REF-3.f)<1e-4f && fabsf(m->pid_ref-AX_sign*7)<1e-5f); // 台架 pitch_angle_max_speed=3
+ assert(fabsf(SPEED_REF-2.84f)<1e-4f && fabsf(m->pid_ref-AX_sign*7)<1e-5f); // 台架 pitch_angle_max_speed=2.84
  pitch_angle_max_speed=50;step();
 #else
  assert(fabsf(yaw_speed_ref-8.f)<1e-4f);
@@ -424,14 +433,14 @@ int main(void){
         code = code.replace('SPEED_REF','pitch_debug_speed_ref' if axis=='pitch' else 'yaw_speed_ref')
         code = code.replace('PITCH_FEEDBACK_TEST', r"""
  assert(!output_ok && !pitch_wave_enable && pitch_wave_loop==1 && pitch_wave_type==0);
- assert(!pitch_wave_stop_s && pitch_rate_ff_gain==1.09f && pitch_target_inertia==.0118f);
+ assert(!pitch_wave_stop_s && pitch_rate_ff_gain==1.19f && pitch_target_inertia==.0178f);
  pitch_wave_enable=1; pitch_wave_stop_s=3;
  PitchTestUpdate(1,0,0,.02f); assert(!pitch_motion_valid && !pitch_motion_rate);
  tick+=250; PitchTestUpdate(1,0,0,.02f);
  assert(pitch_motion_valid && fabsf(pitch_motion_acc+5.92176f)<.001f);
  pitch_target_inertia=.01f;
- assert(fabsf(PitchComp(0,0,0,pitch_motion_acc)-(-.26f-.0592176f))<.0001f);
- pitch_target_inertia=.0118f; PitchCompReset();
+ assert(fabsf(PitchComp(0,0,0,pitch_motion_acc)-(-.205f-.0592176f))<.0001f);
+ pitch_target_inertia=.0178f; PitchCompReset();
  PitchStatsUpdate(9,0,1,1); assert(!pitch_stats.count);
  tick+=1000; PitchTestUpdate(1,0,0,.02f);
  for(int i=0;i<19;i++) PitchStatsUpdate(-.5f,-2,0,0);
@@ -448,11 +457,12 @@ int main(void){
  pitch_wave_stop_s=0; pitch_wave_enable=0; PitchTestUpdate(0,0,0,0);
  assert(!pitch_wave_settled && !pitch_motion_valid);
  assert(pitch_wave_speed_amp==.3f && pitch_wave_angle_amp==.15f && pitch_wave_period==1);
- assert(pitch_angle_kp==40 && pitch_angle_ki==0 && !pitch_angle_kd && pitch_angle_max_speed==3);
- assert(pitch_speed_kp==.7f && pitch_speed_ki==0 && pitch_speed_kd==.0021f);
+ assert(pitch_angle_kp==32 && pitch_angle_ki==0 && !pitch_angle_kd && pitch_angle_max_speed==2.84f);
+ assert(pitch_speed_kp==.51f && pitch_speed_ki==0 && pitch_speed_kd==.0015f);
  assert(pitch_speed_i_max==2 && pitch_speed_d_tau==.001f);
- assert(pitch_ff_enable && pitch_ff_g_sin==-.10f && pitch_ff_g_cos==-.26f && pitch_ff_friction==.255f);
- assert(fabsf(PitchComp(0,0,.3f,NAN)+.005f)<1e-5f);
+ assert(pitch_ff_enable && pitch_ff_g_sin==-.095f && pitch_ff_g_cos==-.205f && pitch_ff_friction==.11f);
+ assert(pitch_ff_velocity==.017f && pitch_brake_gain==.48f && pitch_brake_extra_max==1 && pitch_zero_damping==.3f);
+ assert(fabsf(PitchComp(0,0,.3f,NAN)+.0899f)<1e-5f);
  PitchCompReset();
  assert(pitch_sign==-1 && pitch_imu_sign==-1);
  fresh=0; tick+=20; step(); assert(!pitch_imu_online);

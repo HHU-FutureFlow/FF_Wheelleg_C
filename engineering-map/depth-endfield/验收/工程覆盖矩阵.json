@@ -1,0 +1,6226 @@
+{
+  "generatedAt": "2026-12-25T08:45:01.916Z",
+  "graphRevision": 5,
+  "baselineCommit": "3663836 (含工作区后续未提交调参说明已嵌入当前行段)",
+  "models": {
+    "valid": true,
+    "counts": {
+      "scenes": 20,
+      "nodes": 157,
+      "ports": 302,
+      "edges": 160
+    }
+  },
+  "visitedScenesPerMode": {
+    "formal": 20,
+    "bench": 20
+  },
+  "unexpectedIsolatedCount": 0,
+  "embeddedSourceRefPairs": "160/160",
+  "nodes": [
+    {
+      "id": "input",
+      "label": "遥控与键鼠意图",
+      "sceneId": "d_upper",
+      "scenePath": [
+        "root",
+        "d_upper"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "UART3 DT7/DBUS 遥控帧（RemoteControlRead，默认 DBUS，100 ms 守护离线）、左拨杆 switch_left、右拨杆 switch_right、mouse.x/y 与键位掩码；可选 VT02 串口输入。",
+      "process": "每 5 ms 生成 chassis_cmd_send；正式 DBUS 键鼠把新 RC 帧的 mouse.x×0.0015 rad 累加进 formal_yaw_total 写入 yaw_speed_ref；本板 Pitch 鼠标余量池在云台本地释放，不走 CAN。",
+      "produces": "0x312 意图（发往底盘）；本板 Pitch 角速度/许可原子快照（供 500 Hz GimbalPitchControl 读取）；bench-gimbal 下另由 MouseBenchUpdate 发 0x31B。",
+      "conditions": [
+        "左拨杆先上后下完成使能解锁，再上拨急停 rc_stopped=1 → chassis_mode=ZERO_FORCE(0)、yaw_enable=0（仍照常发 0x312）。",
+        "遥控离线且急停锁存 → park_command=CHASSIS_PARK_LINK_LOST(2)（底盘直接六电机零力停机不收腿）。",
+        "bench-gimbal 下 0x31B 默认 mouse_bench_enable=1 持续 5 ms 发心跳帧（未激活时 valid=0）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "ChassisControlSet",
+          "line": 565,
+          "endLine": 628
+        },
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RemoteChassisSet",
+          "line": 353,
+          "endLine": 465
+        },
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RobotCMDTask",
+          "line": 634,
+          "endLine": 695
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "cmd",
+      "label": "正式指令 · 0x312",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "云台 ChassisControlSet 写好的 chassis_cmd_send 38B 结构体。",
+      "process": "5 ms 周期无条件 CANCommSend（前后置 GimbalImuCommandBusy 互斥），底层 6 片连续发；底盘 CANCommRxCallback 凑满 42B 校验头长/CRC8/尾后才更新快照。",
+      "produces": "底盘 unpacked_recv_data 快照；ChassisCommandReceive 派生 yaw_permitted、formal_yaw_mouse_acc 等。",
+      "conditions": [
+        "formal 底盘约 100 ms 无完整包判离线并回退 LINK_LOST。",
+        "bench-gimbal 底盘 ChassisTask 不运行，0x312 运动字段无执行消费者。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "CANCommSend 0x312 调用",
+          "line": 684,
+          "endLine": 691
+        },
+        {
+          "path": "gimbal/modules/can_comm/can_comm.c",
+          "symbol": "CANCommSend",
+          "line": 106,
+          "endLine": 123
+        },
+        {
+          "path": "chassis/application/chassis/chassis_command.c",
+          "symbol": "ChassisCommandReceive",
+          "line": 103,
+          "endLine": 176
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "drive",
+      "label": "轮腿运动与十维反馈",
+      "sceneId": "d_lower",
+      "scenePath": [
+        "root",
+        "d_lower"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "0x312 解包快照（vx/mode/腿长/键位等）、本板 BMI088 INS（chassis_IMU_data，注意与云台 IMU 完全独立）、4 关节与 2 轮电机编码器/电流反馈、Recovery 状态覆盖量。",
+      "process": "1 ms 顺序：调试/打滑观测 → ChassisCommandReceive + RobotKeyboardUpdate → 停放/零力门（零力直接 ChassisZeroForceEdge 并早退）→ BalanceObserve → ChassisCommandTargets → Recovery_Update/覆盖与腿长横滚气弹簧合成 → LQR_calc + 14 维 LESO → VMC 映射 → 输出闸 out_gate 与 ChassisMotorOutput 摩擦前馈。",
+      "produces": "4×DM8009（底盘 CAN1，电机 ID 2–5）MIT 力矩参考与 2×M3508（CAN2）电流指令（分别经 2 ms DMMotorTask 与 1 ms 电机任务发出）。",
+      "conditions": [
+        "GIMBAL_BENCH（bench-gimbal）下 robot_task.h:90 不创建 StartCHASSISTASK，轮腿运动环不运行。",
+        "0x312 断联（约 100 ms）→ CHASSIS_PARK_LINK_LOST → STOPPED → 六电机零力停机，不触发收腿。",
+        "起立/恢复未处于 PRS_DONE 时由 Recovery 覆盖目标与力矩。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisTask",
+          "line": 912,
+          "endLine": 1604
+        },
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 214,
+          "endLine": 376
+        },
+        {
+          "path": "chassis/application/chassis/VMC.c",
+          "symbol": "VMC_Calc / l_VMC_Calc",
+          "line": 18,
+          "endLine": 37
+        },
+        {
+          "path": "chassis/application/chassis/balance.c",
+          "symbol": "BalanceObserve",
+          "line": 113,
+          "endLine": 248
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "imu",
+      "label": "云台姿态采集",
+      "sceneId": "d_upper",
+      "scenePath": [
+        "root",
+        "d_upper"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "云台板 BMI088 SPI 陀螺/加速度；台架另有 0x31D 装载的偏置快照与 USB SP 上位机帧。",
+      "process": "ImuYawZeroRxStep（仅 bench-gimbal，INS_Task 前 1 ms 运行，50 ms 新鲜度）平滑修正 ins_yaw_offset_deg → INS_Task 跑 EKF 并用 Yaw − ins_yaw_offset_deg 计算 INS.Yaw → PitchImuPublish 标定物理俯仰。",
+      "produces": "板内 INS.Yaw / Gyro / 物理俯仰 pitch_deg（供本板 Pitch 与视觉桥）；每 ≥2 ms 尝试发 0x315 到底盘；bench 下发 0x317/0x319；formal 下每 1 ms 走 USB VCP 调 VisionSend（非 CAN）。",
+      "conditions": [
+        "任务创建条件 !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH（formal 与 bench-gimbal 有，recovery_bench 无）。",
+        "bench 下 ins_yaw_offset_deg 仅在 50 ms 内 active=1 时追踪更新，否则冻结当前值（内部 EKF 四元数本身不改写）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "StartINSTASK",
+          "line": 123,
+          "endLine": 178
+        },
+        {
+          "path": "gimbal/modules/imu/ins_task.c",
+          "symbol": "INS_Task",
+          "line": 120,
+          "endLine": 188
+        },
+        {
+          "path": "gimbal/application/debug_mode/imu_yaw_zero_rx.c",
+          "symbol": "ImuYawZeroRxStep（仅台架）",
+          "line": 61,
+          "endLine": 94
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "att",
+      "label": "姿态反馈 · 0x315",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "云台 INS.Yaw（°）、INS.Gyro[Z]（rad/s）与 PitchImuPublish 标定物理俯仰 pitch_deg（°）。",
+      "process": "云台定点量化 yaw/pitch×100（0.01°/bit）、gyro_z×1000（mrad/s）写 int16 LE，附 uint16 尝试序号，DLC=8 直接 CANTransmit；command_busy 或邮箱满直接丢帧。",
+      "produces": "底盘全局 yaw_imu_angle(rad 多圈连续)、yaw_imu_speed_filtered、gimbal_imu_online、pitch_imu_angle_deg（仅观测）。",
+      "conditions": [
+        "20 ms 无有效新帧置 gimbal_imu_online=0，读数留末值但 Yaw 环 permitted=0 → YawReset 零力。",
+        "pitch 字段在底盘只存观测全局量，控制环不读（Pitch 控制在云台本板）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/gimbal_imu_tx.c",
+          "symbol": "GimbalImuTxSend",
+          "line": 35,
+          "endLine": 58
+        },
+        {
+          "path": "chassis/application/debug_mode/gimbal_imu_rx.c",
+          "symbol": "ReceiveImu / GimbalImuRxUpdate",
+          "line": 58,
+          "endLine": 135
+        },
+        {
+          "path": "chassis/application/robot.c",
+          "symbol": "RobotInit 调用 GimbalImuRxInit",
+          "line": 42,
+          "endLine": 53
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "yaw",
+      "label": "Yaw 偏航控制",
+      "sceneId": "d_lower",
+      "scenePath": [
+        "root",
+        "d_lower"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "反馈：0x315 解算的 yaw_imu_angle / yaw_imu_speed_filtered（20 ms 在线门控）；编码器位置展开与 yaw_relative_angle。正式目标源：0x312（ChassisYawCommand 角速度 / ChassisYawMouseStep 累计角余量池）+ yaw_enable；台架目标源：YawTestUpdate 在视觉 0x317+0x319 配对与 0x31B 鼠标余量池之间仲裁（cmd_ok = VisionBenchEnabled || MouseYawLinkActive）；台架回正 YawHomeStep。",
+      "process": "模式切换/回正/目标源选择更新 yaw_target_angle → 角度外环 PID + 速度前馈（本地 YawRateFFUpdate 常运行，视觉配对有效时覆盖）→ 速度内环 PID → YawVisionComp 惯量/摩擦/谐波前馈 + YawAngleFeedforward + YawLesoUpdate → 力矩限幅。",
+      "produces": "DMMotorSetRef 写 Yaw 电机 pid_ref（由 DMMotorTask 每 2 ms 打包 MIT 帧到底盘 CAN1 StdId=6，占同一 CAN1 物理总线）；台架 S_ALIGN 期间经 SendAlignFrame 向云台发 0x31D。",
+      "conditions": [
+        "正式许可：yaw_permitted && CANCommIsOnline && gimbal_imu_online 等 → 不满足则 YawReset（DMMotorStop、ref=0、PID 清零、目标锚 feedback）。",
+        "bench-gimbal 许可：cmd_ok（视觉 80 ms 使能或鼠标 30 ms 链路）+ 本地基础条件 + home 状态 + gimbal_imu_online。",
+        "视觉前馈 seq 失配不撤力（仅回退本地估算）；但 0x315 离线 20 ms 必撤 Yaw 力。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/gimbal/gimbal_yaw.c",
+          "symbol": "GimbalYawControl",
+          "line": 92,
+          "endLine": 321
+        },
+        {
+          "path": "chassis/application/gimbal/yaw_position.c",
+          "symbol": "YawPositionUpdate",
+          "line": 33,
+          "endLine": 73
+        },
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartYawTask",
+          "line": 31,
+          "endLine": 45
+        },
+        {
+          "path": "chassis/modules/motor/DMmotor/dmmotor.c",
+          "symbol": "DMMotorTask（2 ms MIT 发送）",
+          "line": 166,
+          "endLine": 283
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "vision",
+      "label": "台架视觉与使能",
+      "sceneId": "d_upper",
+      "scenePath": [
+        "root",
+        "d_upper"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "USB CDC 接收的上位机 SP 协议帧 → SPProtocolGetSnapshot（s.count/yaw/pitch/yaw_vel/yaw_acc/mode/tick，80 ms 内且 mode!=0 才算 fresh），以及云台 EP 变量 bench_enable（默认 0）。",
+      "process": "台架 VisionTargetUpdate 每 1 ms 轮询快照并组 0x317（必要时紧跟 0x319），同时经 USB SPProtocolSend 回传本机四元数；本地缓存 s.target.pitch 供本板 PitchTestUpdate 读取。正式分支走 USB VCP seasky 包（VisionSend），不碰 CAN 视觉 ID。",
+      "produces": "发往底盘的 CAN 0x317 / 0x319（仅 bench-gimbal）；本板 Pitch 台架视觉俯仰目标（本地板内变量）；USB 姿态回传。",
+      "conditions": [
+        "只有 GIMBAL_BENCH 编译运行 0x317/0x319；正式固件 CAN1 上没有视觉帧。",
+        "VisionPitchTarget 是本机串口快照直读（101–108 行），不能画成“0x317 把 pitch 发给底盘”——0x317 线上没有 pitch 字段。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "VisionTargetUpdate（GIMBAL_BENCH）",
+          "line": 44,
+          "endLine": 99
+        },
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "VisionPitchTarget（本板本地读）",
+          "line": 101,
+          "endLine": 108
+        },
+        {
+          "path": "gimbal/modules/master_machine/master_process.c",
+          "symbol": "VisionSend（正式 USB VCP）",
+          "line": 143,
+          "endLine": 153
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "ff",
+      "label": "台架视觉 · 0x317 / 0x319",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "云台 USB SP 协议视觉快照 SPSnapshot（s.count/yaw/yaw_vel/yaw_acc/mode）与 EP 变量 bench_enable。",
+      "process": "0x317 在新帧/模式/使能变化即发、否则 20 ms 心跳；0x319 仅当 0x317 发送成功且为新 s.count 时背靠背发出。底盘接收端分别存 vision_yaw_rx 的目标字段与前馈字段。",
+      "produces": "VisionYawTarget 输出角度目标 angle（映射到本地 IMU 反馈坐标）与前馈 vel/acc/ff_valid 给 YawTestUpdate。",
+      "conditions": [
+        "seq 失配 / 0x319 ≥80 ms / ff_valid=0 → 保留角度路径，前馈回退本地估算（不是整机撤力）。",
+        "0x317 byte7 enable 决定跨板 bench_enable 同步（VisionBenchEnabled 80 ms 窗）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "VisionTargetUpdate",
+          "line": 44,
+          "endLine": 99
+        },
+        {
+          "path": "chassis/application/debug_mode/vision_target_rx.c",
+          "symbol": "VisionYawTarget",
+          "line": 84,
+          "endLine": 103
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "pitch",
+      "label": "Pitch 俯仰控制",
+      "sceneId": "d_upper",
+      "scenePath": [
+        "root",
+        "d_upper"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "本板快照 RobotCMDPitchRate()/Permitted()（正式，由 RobotCMDTask 5 ms 发布）、正式鼠标余量池 RobotCMDPitchMouseStep（本板释放）、台架 bench_enable / MouseBenchPitchActive / PitchTestUpdate 源；本地 PitchImuUpdate 反馈（10 ms 有效期）与 CAN2 DM4310 编码器/在线状态。",
+      "process": "机械角换算与限位投影 → 角度外环 PID + 目标积分（鼠标余量池按增量入账）→ 速度内环 PID（含滤波/47Hz 陷波）+ 重力与摩擦前馈 PitchComp → PitchBrake 限位刹车与端点硬截断 → 力矩。",
+      "produces": "本板 CAN2 DM4310 力矩参考 DMMotorSetRef（电机闭环在本板 CAN 总线发出）；调试观测全局量；本模块不直接向 CAN1 发包。",
+      "conditions": [
+        "正式出力许可：PitchImuUpdate ready && RobotCMDPitchPermitted()（pitch_allowed && 遥控在线）&& 硬件量程/限位正常。",
+        "bench-gimbal 许可改为 ready && (bench_enable==1 || MouseBenchPitchActive())，并叠加 PitchHomeBenchGate 上电自动回水平（仅台架）。",
+        "非许可/非使能 → PitchReset 跟随反馈锚定目标并停使能；机械限位保护优先级最高。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/gimbal/gimbal_pitch.c",
+          "symbol": "GimbalPitchControl",
+          "line": 302,
+          "endLine": 505
+        },
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "StartPitchTask 创建与调用",
+          "line": 39,
+          "endLine": 52
+        },
+        {
+          "path": "gimbal/application/debug_mode/pitch_imu.c",
+          "symbol": "PitchImuUpdate",
+          "line": 42,
+          "endLine": 66
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "tasks",
+      "label": "启动与任务调度",
+      "sceneId": "docs",
+      "scenePath": [
+        "root",
+        "docs"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "宏 GIMBAL_BOARD / CHASSIS_BOARD、WHEELLEG_DEBUG_MODE、GIMBAL_BENCH（表达式宏）、RECOVERY_BENCH。",
+      "process": "按宏条件创建各任务线程并给每个已注册 DM 电机创建独立 DMMotorTask（2 ms MIT 帧发送）。",
+      "produces": "各板实际运行的 FreeRTOS 任务表。",
+      "conditions": [
+        "bench-gimbal 底盘只跑 yawtask(2ms DebugModeTask)、daemontask(10ms) 与 DMMotorTask(2ms)，不跑 ChassisTask/insTask/motortask。",
+        "所有周期为源码调度设定值（vTaskDelayUntil 或 osDelay），不是本轮实测抖动。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "OSTaskInit（云台）",
+          "line": 73,
+          "endLine": 121
+        },
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "OSTaskInit（底盘）",
+          "line": 66,
+          "endLine": 111
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "recovery",
+      "label": "起立、停车与保护",
+      "sceneId": "d_lower",
+      "scenePath": [
+        "root",
+        "d_lower"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "本板 INS pitch/roll、纯编码器腿长与机体系摆角 θ_body、chassis_mode、park_command 与反馈就绪标志。",
+      "process": "S0(PR_DETECT) 位形四路分流（FLIP/QUICK/PUSH/DONE）→ S1 整理 → S2 对齐 → S3 蹬地收腿 → S4 LQR 斜坡 400 ms → S5 常规平衡；S6 折叠快转、S7 翻倒（须先见过零力态才武装）。停放请求走 ChassisPark_Update 平衡收腿/贴地缓释轨迹。",
+      "produces": "ten_targets 目标覆盖、plan_l/plan_r 前馈、ChassisApplyRecoveryOverride 力矩覆盖及 out_gate 输出闸控制；被接管的量送入 drive 的执行合成段。",
+      "conditions": [
+        "S0 判定需腿长 >0.05 m 连续 50 拍；超时（多数阶段 8 s）未达标转 PRS_FLIP 或零力等待（不硬闯）。",
+        "翻倒保护开关 prot_enable 默认 0（关闭），开启后运行中翻倒判据 |θ_body|>1.3 rad 持续 200 ms。",
+        "CAN1 0x312 断联是最高优先级外部保护：立即 CHASSIS_PARK_STOPPED + 六电机零力，取消收腿/缓释（与停放请求 park=1 的正常收腿严格区分）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis_recovery.c",
+          "symbol": "Recovery_Update",
+          "line": 199,
+          "endLine": 774
+        },
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisApplyRecoveryOverride",
+          "line": 752,
+          "endLine": 793
+        },
+        {
+          "path": "chassis/application/chassis/chassis_park.c",
+          "symbol": "ChassisPark_Update",
+          "line": 30,
+          "endLine": 102
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "modes",
+      "label": "正式版与台架入口",
+      "sceneId": "docs",
+      "scenePath": [
+        "root",
+        "docs"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "CMake 缓存项 WHEELLEG_DEBUG_MODE（默认 OFF）、BENCH_TARGET（Gimbal/Chassis/Recovery）、WHEELLEG_REMOTE_MODE（默认 DBUS=2）。",
+      "process": "宏决定 RobotInit 调用正式初始化还是 DebugModeInit，以及 target_sources 链接哪些 .c；GIMBAL_BENCH 是表达式宏 (WHEELLEG_DEBUG_MODE && WHEELLEG_BENCH_TARGET==BENCH_TARGET_GIMBAL)。",
+      "produces": "formal 与 bench-gimbal 两套不同的 CAN1 收发注册表与任务调度表。",
+      "conditions": [
+        "正式：云台发 0x312+0x315，收 0x311 槽（无实际发送方）；底盘收 0x312+0x315。",
+        "bench-gimbal：云台发 0x312+0x315+0x317+0x319+0x31B 并收 0x31D；底盘收 0x312+0x315+0x317+0x319+0x31B 并发 0x31D。",
+        "RECOVERY_BENCH 只发 REC1 变体 0x312，不发 0x315、不收 0x31D；BENCH_TARGET=Chassis 的底盘 DebugModeInit 是摩擦/触阶激励分支，不与云台 CAN1 通信。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot.c",
+          "symbol": "RobotInit（云台宏分支）",
+          "line": 24,
+          "endLine": 61
+        },
+        {
+          "path": "chassis/application/robot.c",
+          "symbol": "RobotInit（底盘宏分支）",
+          "line": 24,
+          "endLine": 61
+        },
+        {
+          "path": "gimbal/CMakeLists.txt",
+          "symbol": "CMake 选项与源文件条件链接",
+          "line": 21,
+          "endLine": 24
+        },
+        {
+          "path": "gimbal/CMakeLists.txt",
+          "symbol": "BENCH_TARGET 宏与源注入",
+          "line": 116,
+          "endLine": 141
+        },
+        {
+          "path": "chassis/application/debug_mode/debug_mode.c",
+          "symbol": "DebugModeInit（底盘 GIMBAL_BENCH）",
+          "line": 21,
+          "endLine": 29
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "boundary_input_s_input",
+      "label": "来自上层的输入",
+      "sceneId": "s_input",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_input"
+      ],
+      "board": "云台板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_input",
+      "label": "返回上层的输出",
+      "sceneId": "s_input",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_input"
+      ],
+      "board": "云台板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_cmd",
+      "label": "来自上层的输入",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_cmd",
+      "label": "返回上层的输出",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_drive",
+      "label": "来自上层的输入",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_drive",
+      "label": "返回上层的输出",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_imu",
+      "label": "来自上层的输入",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_imu",
+      "label": "返回上层的输出",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_att",
+      "label": "来自上层的输入",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_att",
+      "label": "返回上层的输出",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_yaw",
+      "label": "来自上层的输入",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_yaw",
+      "label": "返回上层的输出",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_vision",
+      "label": "来自上层的输入",
+      "sceneId": "s_vision",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_vision"
+      ],
+      "board": "云台板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_vision",
+      "label": "返回上层的输出",
+      "sceneId": "s_vision",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_vision"
+      ],
+      "board": "云台板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_ff",
+      "label": "来自上层的输入",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_ff",
+      "label": "返回上层的输出",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_pitch",
+      "label": "来自上层的输入",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_pitch",
+      "label": "返回上层的输出",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_tasks",
+      "label": "来自上层的输入",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_tasks",
+      "label": "返回上层的输出",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_recovery",
+      "label": "来自上层的输入",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_recovery",
+      "label": "返回上层的输出",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_input_s_modes",
+      "label": "来自上层的输入",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_modes",
+      "label": "返回上层的输出",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "aux",
+      "label": "调试鼠标与回正",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "0x31B：本板遥控鼠标输入与拨杆状态；0x31D：底盘 Yaw 电机编码器相对机头零位偏角 yaw_relative_angle。",
+      "process": "两条通道互不共用条件：0x31B 走鼠标余量池进 Yaw 目标；0x31D 只在 S_ALIGN 由底盘发往云台改写 ins_yaw_offset_deg（seq 均不被对端控制逻辑使用）。",
+      "produces": "0x31B → Yaw 鼠标源步进（可免 EP bench_enable 激活）；0x31D → 云台 INS.Yaw 零点偏置平滑修正并间接影响 0x315 回传 yaw。",
+      "conditions": [
+        "0x31B 超 30 ms 或 valid=0 清余账；视觉使能仍在时不撤 Yaw，双源皆失才 YawReset。",
+        "0x31D 手动重触发回正不发；50 ms 无有效 active=1 帧则冻结当前偏置不回零。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/mouse_bench.c",
+          "symbol": "MouseBenchUpdate",
+          "line": 46,
+          "endLine": 121
+        },
+        {
+          "path": "chassis/application/debug_mode/mouse_yaw_rx.c",
+          "symbol": "ReceiveMouseYaw / MouseYawRxStep",
+          "line": 28,
+          "endLine": 107
+        },
+        {
+          "path": "chassis/application/debug_mode/yaw_home.c",
+          "symbol": "SendAlignFrame / YawHomeStep",
+          "line": 50,
+          "endLine": 65
+        },
+        {
+          "path": "gimbal/application/debug_mode/imu_yaw_zero_rx.c",
+          "symbol": "ImuYawZeroRxStep",
+          "line": 61,
+          "endLine": 94
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "boundary_input_s_aux",
+      "label": "来自上层的输入",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "boundary_output_s_aux",
+      "label": "返回上层的输出",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "待补源码引用",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "entry_input_0",
+      "label": "RobotCMDTask（云台 5 ms 入口与 0x312 发送）",
+      "sceneId": "s_input",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_input"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "StartROBOTTASK 5 ms 周期触发（robot_task.h:224,228）。",
+      "process": "Recovery 分支发 REC1 包后直接 return（636-651）；常规分支调 ChassisControlSet 并原子快照本板 pitch_rate/pitch_allowed 供 500 Hz Pitch 读取，然后置 command_busy 发 0x312 并复位 busy。",
+      "produces": "0x312 CANCommSend 与供本板 Pitch 的快照。",
+      "conditions": [
+        "0x312 发送不受遥控在线门控（掉线发 mode=0 包）。",
+        "busy 期间 0x315/0x317/0x31B 发送让路。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RobotCMDTask",
+          "line": 634,
+          "endLine": 695
+        },
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RobotCMDPitchRate / Permitted",
+          "line": 697,
+          "endLine": 705
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "can_312",
+      "label": "0x312 通道封装（CANComm 42B 分 6 片）",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "38B 逻辑载荷与头/长/CRC8/尾共 42B。",
+      "process": "按 8 字节切片循环 CANSetDLC 与 CANTransmit(timeout=1ms) 发送 6 片（DLC 8,8,8,8,8,2），所有分片 StdId 同为 0x312；接收端按累计字节数凑满 42B 校验尾字节与 CRC8 后原子更新快照。",
+      "produces": "物理 CAN1 总线上的 6 个标准帧（无分包序号）。",
+      "conditions": [
+        "丢任一片导致长度不符立即 ResetRx，等下一帧头重同步。",
+        "云台侧发送时 command_busy=1 让其他帧避让。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/modules/can_comm/can_comm.c",
+          "symbol": "CANCommSend 切片发送",
+          "line": 106,
+          "endLine": 123
+        },
+        {
+          "path": "gimbal/modules/can_comm/can_comm.c",
+          "symbol": "CANCommRxCallback 组包",
+          "line": 26,
+          "endLine": 71
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_drive_0",
+      "label": "ChassisTask 主入口与 CAN 指令接管",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "CANComm 0x312 快照（CHASSIS_BOARD 分支）、本地电机 measure、chassis_IMU_data（本地 INS）",
+      "process": "每拍先 ChassisDbgUpdate 更新调试观测与抖动统计，做打滑检测（931-936 行，仅 PRS_DONE 且 lift_top 或 bypass 时启用），设功率上限；然后按编译分支收指令：CHASSIS_BOARD 下调 ChassisCommandReceive 取 dt7_intent 并调 RobotKeyboardUpdate 得 chassis_cmd_recv（非 DBUS 则直接写入 chassis_cmd_recv）；非 CHASSIS_BOARD（单板）走 SubGetMessage 本地消息订阅（960 行）",
+      "produces": "本拍 chassis_cmd_recv 快照、new_step_request、park_command、hard_stop",
+      "conditions": [
+        "双板底盘板不读本板遥控接收机，指令唯一来自 CAN1 0x312（云台板汇总遥控/键鼠）",
+        "GIMBAL_BENCH 不创建 chassistask，本函数在 GIMBAL_BENCH 不运行",
+        "BENCH_TARGET=Chassis 与 RECOVERY_BENCH 下 StartCHASSISTASK 调 DebugModeTask 而非 ChassisTask"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisTask (入口与指令快照段)",
+          "line": 912,
+          "endLine": 958
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_imu_0",
+      "label": "StartINSTASK（1 kHz 调度骨架）",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "FreeRTOS 1 ms 周期（vTaskDelayUntil），条件 !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH 创建。",
+      "process": "INS_Init 阻塞校准后循环：bench 先 ImuYawZeroRxStep 再 INS_Task → PitchImuPublish → ≥2 ms 门控 GimbalImuTxSend；formal 分支调 VisionSend（USB VCP），bench 分支调 VisionTargetUpdate（0x317/0x319）。",
+      "produces": "驱动本视图内各采样、偏置与发送模块按节拍运行。",
+      "conditions": [
+        "DelayUntil 遇到调度延误重置唤醒基准不补发旧拍。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "StartINSTASK",
+          "line": 123,
+          "endLine": 178
+        },
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "0x315 2ms 门控与视觉分支调用",
+          "line": 144,
+          "endLine": 159
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "can_315",
+      "label": "0x315 物理帧（裸 8B，无 CANComm 包装）",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "打包后的 8 字节小端载荷。",
+      "process": "以 StdId=0x315、DLC=8 单个标准 CAN 帧发出；底盘 GimbalImuRxInit 以 rx_id=0x315 直接 CANRegister（不经 38B CANComm），占位 tx_id=0x316 回调 NULL 从不发送。",
+      "produces": "CAN1 上 DLC=8 的 0x315 帧。",
+      "conditions": [
+        "DLC 不为 8 直接丢弃。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/gimbal_imu_tx.c",
+          "symbol": "CANTransmit 发送段",
+          "line": 44,
+          "endLine": 57
+        },
+        {
+          "path": "chassis/application/debug_mode/gimbal_imu_rx.c",
+          "symbol": "GimbalImuRxInit 注册",
+          "line": 87,
+          "endLine": 92
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_yaw_0",
+      "label": "GimbalYawControl 双环角度/速度力控",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "yaw_motor 测量快照、yaw_imu_angle / yaw_imu_speed_filtered / gimbal_imu_online（0x315 云台 IMU）、located；正式来自 ChassisYawCommand 的 rate/park/cmd_ok 与 ChassisYawMouseStep；台架来自 YawHomeStep、YawTestUpdate（含视觉/鼠标/波形）",
+      "process": "更新编码器偏角 located → 取 IMU feedback 与 feedback_rate → 判 permitted → !permitted || !active 时调 YawReset(feedback) 并（正式）处理 home_pending 回机头或锚当前反馈 → 否则更新 angle_pid（Kp/Ki/Kd，限速 max_speed）与 speed_pid（限力矩 yaw_torque_max=3，正式速度积分限 1）→ 积分目标角 yaw_target_angle → 角度环 PIDCalculate 得 yaw_speed_ref → 加速度 FF/视觉 FF → 速度环 PIDCalculate(feedback_rate, yaw_speed_ref) 出力矩 → 加 YawComp/YawVisionComp、YawAngleFeedforward、YawLesoUpdate → 饱和处理与限幅 → DMMotorSetRef+DMMotorEnable",
+      "produces": "yaw_target_angle、yaw_speed_ref、yaw_torque，写入 yaw_motor->pid_ref 与使能标志",
+      "conditions": [
+        "航向反馈只用云台 IMU yaw_imu_angle，不用编码器角度也不叠 yaw_alignment 的 feedback_offset_deg（116-117 行注释）",
+        "编码器只提供车头偏角 yaw_relative_angle 与机械角速度 speed",
+        "正式 target 更新：mouse_on ? mouse_step : rate*0.002（255 行）",
+        "力矩限幅 yaw_torque_max=3 N·m、速度上限 yaw_speed_max=8 rad/s",
+        "非有限力矩立即 YawReset 撤力（305-310 行）",
+        "DMMotorSetRef 只设 pid_ref，MIT 帧由独立 DMMotorTask 每 2 ms 发出"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/gimbal/gimbal_yaw.c",
+          "symbol": "GimbalYawControl",
+          "line": 92,
+          "endLine": 321
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_vision_0",
+      "label": "VisionTargetUpdate（0x317 / 0x319 发送函数）",
+      "sceneId": "s_vision",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_vision"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "att->Pitch/Yaw/Gyro[Z] 与标定 pitch_deg/gyro_y、SPSnapshot、EP bench_enable。",
+      "process": "ready 时用 BuildVisionQuat + SPProtocolSend 把本机姿态经 USB 回传给上位机；发 0x317（变化即发或 20ms 心跳），成功且新 count 且 fresh 时紧跟发 0x319。",
+      "produces": "CAN1 0x317、条件性 0x319 以及 USB SP 反馈包；更新本地 s.target.pitch 供 VisionPitchTarget。",
+      "conditions": [
+        "GimbalImuCommandIsBusy() 或 0x312 正在发送时整体 return。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "VisionTargetUpdate",
+          "line": 44,
+          "endLine": 99
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "pair",
+      "label": "VisionYawTarget（同序号配对与角度映射）",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "vision_yaw_rx（s.yaw/s.seq/s.valid/fresh_tick 与 s.ff_seq/vel/acc/ff_tick/ff_valid）与云台 IMU 当前角 yaw_imu_angle。",
+      "process": "角度路径：angle = feedback + WrapPi(s.yaw − yaw_imu_angle)；前馈路径：仅当 s.ff_valid && s.seq==s.ff_seq && age(ff_tick)<80 ms 才写 target->vel/acc 与 ff_valid=1。",
+      "produces": "给 YawTestUpdate 的 {angle, vel, acc, ff_valid}。",
+      "conditions": [
+        "前馈失配只令 ff_valid=0，不碰 angle，返回仍取决于角度自身门控（保角不撤力）。",
+        "角度无效但 VisionBenchEnabled 仍成立时，angle 预置为 feedback 保持当前姿态。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/vision_target_rx.c",
+          "symbol": "VisionYawTarget",
+          "line": 84,
+          "endLine": 103
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "can_317",
+      "label": "0x317 目标/使能裸帧（DLC=8）",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "yaw(float), seq(u16), mode(u8), enable(u8)。",
+      "process": "云台 8B 裸帧发出（有 20 ms 心跳）；底盘 VisionTargetRxInit 注册回调 ReceiveTarget。",
+      "produces": "0x317 中断帧。",
+      "conditions": [
+        "只有 0x317 刷新使能心跳 tick，0x319 不能刷新使能。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "0x317 组包与发送",
+          "line": 69,
+          "endLine": 77
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "can_319",
+      "label": "0x319 前馈裸帧（DLC=8）",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "seq(u16 同 0x317), vel(i16 mrad/s), acc(float rad/s²)。",
+      "process": "仅在新视觉帧 0x317 成功发送后紧跟发出，无独立心跳。",
+      "produces": "0x319 中断帧。",
+      "conditions": [
+        "0x317 心跳不会重发 0x319。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "0x319 组包与发送",
+          "line": 79,
+          "endLine": 88
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_pitch_0",
+      "label": "[云台] GimbalPitchControl 双环与机械保护",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "本地 pitch_motor->measure（编码器角/速）、本地 pitch_imu_angle/pitch_imu_speed、RobotCMDPitchRate/Permitted（正式）或 bench_enable/MouseBenchPitchActive/PitchTestUpdate（台架）",
+      "process": "算电机坐标角 angle=(total_position-pitch_zero_angle)*pitch_sign 与速度 velocity；hw_ok 检查 dm4310_calibrated、online（motor_daemon 在线且 init_flag）、pitch_limit_min<max、力矩/速度参数合法；台架 cmd_ok 为 PitchImuUpdate 且 (bench_enable==1 || MouseBenchPitchActive())，正式为 ready && RobotCMDPitchPermitted() 且数值有限；!permitted||!active 走 PitchReset 返回；否则算 speed_ref（角度 PID 输出，夹机械行程投影 offset 后范围）、速度 PID（速度反馈先过 PitchFilter 低通+47 Hz 陷波，pitch_filter.c:65-73）、加 PitchComp 重力/摩擦/惯量前馈 → PitchBrake 与原始机械端点零力保护 → DMMotorSetRef+DMMotorEnable",
+      "produces": "pitch_target_angle、pitch_debug_*、pitch_motor->pid_ref（随后由本板 DMMotorTask 2 ms 发 MIT）",
+      "conditions": [
+        "反馈只用云台板本地 pitch_imu_angle/pitch_imu_speed（323,336 行），与底盘 0x315 镜像 pitch_imu_angle_deg 无关",
+        "角度 Kp 正式 10 / 台架 17，速度 Kp 正式 0.5 / 台架 0.7（gimbal_pitch.c:27,30）",
+        "目标夹限位 pitch_limit_min=-0.56119、max=0.62520 rad（相对偏置投影，43-44 行）",
+        "力矩上限正式 2.0 N·m、台架 7.0 N·m（35-38 行）",
+        "PitchHomeBenchGate 上电自动回水平仅在 GIMBAL_BENCH（80-85,229-299 行）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/gimbal/gimbal_pitch.c",
+          "symbol": "GimbalPitchControl",
+          "line": 302,
+          "endLine": 505
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_tasks_0",
+      "label": "云台板 OSTaskInit",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "main/启动流程在 BSP 初始化后调用。",
+      "process": "按宏创建云台 instask、daemontask(10 ms，196-213 行)、robottask(5 ms)、pitchtask(2 ms)；云台 GIMBAL_BOARD 下不建底盘 chassistask/yawtask（及 !RECOVERY_BENCH 时 DMMotorControlInit 为 Pitch DM 建 2 ms 线程）。",
+      "produces": "云台各 FreeRTOS 任务句柄。",
+      "conditions": [
+        "云台 motortask 在 GIMBAL_BOARD 分支不用于轮电机（chassis motortask 才驱动轮）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "OSTaskInit（云台）",
+          "line": 73,
+          "endLine": 121
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_tasks_1",
+      "label": "底盘板 OSTaskInit",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "启动流程调用。",
+      "process": "创建底盘 yawtask(2 ms)、instask(1 ms，仅 formal/Recovery)、chassistask(1 ms，!GIMBAL_BENCH)、motortask、daemontask(10 ms)、robottask，并调 DMMotorControlInit。",
+      "produces": "底盘各 FreeRTOS 任务句柄。",
+      "conditions": [
+        "GIMBAL_BENCH 下不建 instask、chassistask、motortask、robottask。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "OSTaskInit（底盘）",
+          "line": 66,
+          "endLine": 111
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_recovery_0",
+      "label": "Recovery_Update S0~S7 统一恢复状态机",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "pitch_rad、roll_rad（本地 INS 角度转 rad）、l/r_theta_body（纯编码器腿摆角+Pitch，机体系摆角）、chassis_mode（CHASSIS_ZERO_FORCE 等）",
+      "process": "按 prone_rec_state 执行 S0(PR0)→S1~S7 目标写入：S0(PR0=PRS_DETECT) 双腿长>0.05 m 连续 50 拍后按 pitch/roll/腿长/摆角分四路（FLIP/QUICK/PUSH(贴地起立)/DONE）；各段写 ten_targets 腿长目标、追赶式 θ 目标与 plan_l/plan_r 前馈计划并推进 hold/tick 计数；出口按到位容差驻留或超时切换",
+      "produces": "prone_rec_state、rec2_ramp、ten_targets 覆盖值、plan_l/plan_r、返回 rec_stage_changed（本拍是否切态，供主流程清前馈）",
+      "conditions": [
+        "阶段编号对照（chassis_recovery.h:8-15）：S0=PRS_DETECT(0) 上电位形判定；S1=PRS_EXTEND(1) 腿长整理；S2=PRS_ALIGN(2) 单向对齐；S3=PRS_PUSH(3) 蹬地顶升+联动收腿；S4=PRS_LQR_RAMP(4) LQR 输出斜坡；S5=PRS_DONE(5) 起立与常规平衡；S6=PRS_QUICK(6) 折叠位形快转；S7=PRS_FLIP(7) 翻倒/翻身",
+        "S0：需 ll,rl>0.05 m 连续 prone_valid>=50 拍(50 ms，212-216 行)；|pitch|>1.2 或 |roll|>1.2 rad → PRS_FLIP(7)（230-234）；否则 L_avg<rec_fold_l_th(0.145 m) 且 |θ_body|<rec_fold_th(0.90 rad) 且 |roll|<0.6 → PRS_QUICK(6)（235-241）；否则 L_avg<0.145 或 |θ_body|>0.6(REC_UPRIGHT_THETA_RAD) 或 |pitch|>0.5(REC_UPRIGHT_PITCH_RAD) 或 |roll|>0.6 → rec_ground_rise=1, rec_state=PLAN, PRS_PUSH（242-252，随后走底盘地面轨迹 GroundMotion 而非 LQR，见 chassis.c:1163-1172 与 267-283 的 S4 门）；其余直立位形直接 PRS_DONE（255 行）",
+        "S1 (PRS_EXTEND)：腿长目标按 rec_extend_rate=0.0002 m/tick 斜坡到 rec_l_rise=0.25 m；出口双腿 |L-0.25|<rec_eps_len(0.03 m) 驻留 rec_hold_ticks=500 拍(0.5 s) → PRS_ALIGN；超时 rec_stage_timeout=8000 拍(8 s) → PRS_FLIP 且未武装（393-440 行）",
+        "S2 (PRS_ALIGN)：选逆时针路程短的腿为锚，追赶超前量 rec_chase_align=0.12 rad；出口双腿连续角误差 <rec_align_eps=0.10 rad 驻留 500 拍 → PRS_PUSH；8 s 超时 → 未武装 FLIP（441-488,717-728 行）",
+        "S3 (PRS_PUSH)：向 rec_theta_end=-0.17 rad 追赶（超前 rec_chase_push=0.25 rad），腿长按 L_low*cos(θ_end)/cos(θ) 公式从 0.25 联动收到 rec_l_low=0.13 m（步长限 rec_retract_rate=0.0005 m/tick）；出口 <0.10 rad 驻留 500 拍 → PRS_LQR_RAMP（rec2_ramp=0）；8 s 超时 → 未武装 FLIP（489-569 行）",
+        "S4 (PRS_LQR_RAMP)：重锚 s/yaw，腿长目标非贴地为 rec_l_low(0.13 m)、贴地起立为 REC_HEIGHT(0.106 m，recovery_path.h:5，634 行)；rec2_ramp=rec6_t/(rec_lqr_ramp_t*1000)，rec_lqr_ramp_t=0.4 s（400 ms）斜坡到 1 后进 PRS_DONE（616-646 行）",
+        "S5 (PRS_DONE)：腿长从实测按 rec_lift_rate=0.0002 m/tick 升至 rec_l_rise(0.25) 后 lift_top=1 并接管挡位 leg_len_cmd_ramp；|phi|<0.1 rad 时一次性重锚 s_target/yaw_target 消前冲回程（647-711 行）",
+        "S6 (PRS_QUICK)：折叠腿保持 rec_l_low(0.13 m)，用最短符号路径 WrapPi 转到 θ_end（允许反向）；出口 <0.10 rad 驻留 500 拍 → PRS_LQR_RAMP；8 s 超时 → 未武装 FLIP（570-615 行）",
+        "S7 (PRS_FLIP)：未武装期不进出力（out_gate 清零）；确认方式必须先在零力态（Recovery_NotifyZeroForceEnter 记录 prot_seen_zf=1，137-149 行）再切出（或 EP prot_force_arm=1）才置 prot_armed=1（296-305 行）；武装后腿长伸到 prot_l_max=0.40 m（速率 prot_l_speed=0.0005 m/tick），按 pitch<prot_pitch_back(-1.0) 选方向追赶摆动 step=prot_step(0.3 rad)，双腿差 >prot_diff_th(0.8) 时慢腿步长 prot_step_far(0.6)；退出需 |pitch|<prot_pitch_exit(0.3) 且双腿 |θ_body|<prot_theta_win(1.2) 持续 500 拍 → PRS_EXTEND；超时 prot_timeout=8000 拍(8 s) → 清 prot_armed/prot_seen_zf 回零力等待（306-363 行）",
+        "T3 运行中翻倒监控：prot_enable 默认 0（关闭，90 行）；开启时仅 PRS_LQR_RAMP/PRS_DONE 且腿长有效下 |θ_body|>prot_theta_th(1.3) 持续 prot_hold(200 拍=200 ms) → 转未武装 PRS_FLIP（735-758 行）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis_recovery.c",
+          "symbol": "Recovery_Update",
+          "line": 199,
+          "endLine": 774
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_modes_0",
+      "label": "云台 RobotInit（宏分支初始化）",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "宏 WHEELLEG_DEBUG_MODE、RECOVERY_BENCH、GIMBAL_BOARD。",
+      "process": "Recovery 分支只 RobotCMDInit；Debug 分支调 DebugModeInit；正式分支 RobotCMDInit + GimbalPitchInit + GimbalImuTxInit；GimbalInit/ShootInit 在 GIMBAL_BOARD 下不调用（CAN2 旧 gimbal.c 0x350/351 不属于双板 CAN1）。",
+      "produces": "云台外设/电机/通信模块初始化完成。",
+      "conditions": [
+        "双板下旧 gimbal_feed 无发布者，CalcOffsetAngle 取到 0 得固定约 64.248°。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot.c",
+          "symbol": "RobotInit（云台）",
+          "line": 24,
+          "endLine": 54
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_modes_1",
+      "label": "底盘 RobotInit（宏分支初始化）",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "宏 WHEELLEG_DEBUG_MODE / GIMBAL_BENCH / CHASSIS_BOARD。",
+      "process": "正式初始化 ChassisInit、GimbalYawInit、GimbalImuRxInit（0x315 正式就注册！）等；bench-gimbal 分支进 DebugModeInit（注册 0x312/315/317/319/31B 接收与 0x31D 发送）而不调 ChassisInit。",
+      "produces": "底盘按构建启用对应的电机与接收通道。",
+      "conditions": [
+        "0x315 接收在正式 robot.c:46 初始化，确认是正式/台架共用而非台架专属。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot.c",
+          "symbol": "RobotInit（底盘）",
+          "line": 24,
+          "endLine": 61
+        },
+        {
+          "path": "chassis/application/robot.c",
+          "symbol": "正式 GimbalImuRxInit 与底盘初始化调用",
+          "line": 42,
+          "endLine": 53
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "entry_modes_2",
+      "label": "底盘 DebugModeInit（GIMBAL_BENCH 分支）",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "底盘编译宏 GIMBAL_BENCH=1。",
+      "process": "注册 ChassisCommandInit、YawHomeInit、GimbalImuRxInit、VisionTargetRxInit、MouseYawRxInit 等台架接收/发送模块。",
+      "produces": "底盘台架 CAN 接收表与 Yaw 电机/回正模块就绪。",
+      "conditions": [
+        "BENCH_TARGET=Chassis 时同文件另一分支（51-56 行）是摩擦/激励初始化，不注册上述跨板模块。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/debug_mode.c",
+          "symbol": "DebugModeInit（底盘）",
+          "line": 21,
+          "endLine": 29
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "can_31B",
+      "label": "0x31B 鼠标裸帧通道（云台→底盘）",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "float acc、uint16 seq、uint8 valid、0。",
+      "process": "云台 5 ms 持续发裸 8B 帧；底盘 CANRegister rx_id=0x31B 回调 ReceiveMouseYaw（占位 tx_id=0x31C 回调 NULL）。",
+      "produces": "0x31B 物理帧。",
+      "conditions": [
+        "仅在 GIMBAL_BENCH 存在；正式鼠标角在 0x312。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/mouse_bench.c",
+          "symbol": "0x31B 组包发送",
+          "line": 100,
+          "endLine": 118
+        },
+        {
+          "path": "chassis/application/debug_mode/mouse_yaw_rx.c",
+          "symbol": "MouseYawRxInit 注册",
+          "line": 45,
+          "endLine": 50
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "can_31D",
+      "label": "0x31D 回正裸帧通道（底盘→云台上行）",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "float target_deg、uint16 seq、uint8 active、0。",
+      "process": "底盘 yaw_home.c 以 tx_id=0x31D 注册裸帧发送（占位 rx_id=0x31E 从不收发）；云台 imu_yaw_zero_rx.c 以 rx_id=0x31D、回调 ReceiveImuZero、tx_id=0x31E dummy 注册。",
+      "produces": "上行 0x31D 物理帧。",
+      "conditions": [
+        "只在 S_ALIGN 窗口发送，不是连续周期遥测。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_home.c",
+          "symbol": "SendAlignFrame CANTransmit",
+          "line": 50,
+          "endLine": 65
+        },
+        {
+          "path": "gimbal/application/debug_mode/imu_yaw_zero_rx.c",
+          "symbol": "ImuYawZeroRxInit 注册",
+          "line": 54,
+          "endLine": 59
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "board_can_protocol",
+      "label": "CAN1 协议与单位速查（源码核验）",
+      "sceneId": "docs",
+      "scenePath": [
+        "root",
+        "docs"
+      ],
+      "board": "跨板/系统",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "board_placeholder_ids",
+      "label": "刻意不画成链路的占位与遗留 ID",
+      "sceneId": "docs",
+      "scenePath": [
+        "root",
+        "docs"
+      ],
+      "board": "跨板/系统",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "s_input_rc_snap2",
+      "label": "RemoteControlRead / 拨杆使能锁存",
+      "sceneId": "s_input",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_input"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "UART3 DT7/DBUS 串口原始帧、左右拨杆位置。",
+      "process": "读后即清 mouse 增量防重复消费；维护左拨杆先上后下的使能解锁状态机与急停 rc_stopped。",
+      "produces": "rc_input 快照、rc_online、rc_stopped、swa_park_requested。",
+      "conditions": [
+        "左拨杆未先上后下则处于未使能。",
+        "DBUS 掉线守护约 100 ms 判 rc_online=0。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RemoteControlRead",
+          "line": 239,
+          "endLine": 255
+        },
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RemoteStopSwitch",
+          "line": 257,
+          "endLine": 292
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_input_remote_set",
+      "label": "RemoteChassisSet 生成意图与正式鼠标累计角",
+      "sceneId": "s_input",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_input"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "rc_input（拨杆、摇杆、mouse、keyboard.keys）、rc_online。",
+      "process": "清默认字段（vx/vy/wz=0、leg=0.25）；正式 DBUS 右拨杆下键鼠模式累加 formal_yaw_total 并写 yaw_speed_ref、写 keyboard.keys；摇杆模式写 stick.forward/turn 与 GimbalStickRate(rad/s)。",
+      "produces": "写入静态 chassis_cmd_send 的各字段与 yaw_enable。",
+      "conditions": [
+        "rc_stopped 时提前 return 保持 ZERO_FORCE。",
+        "正式键鼠不写 mouse_x 槽（置0）；bench 键鼠旧分支才写 mouse_x。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RemoteChassisSet",
+          "line": 353,
+          "endLine": 465
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_input_mouse_bench",
+      "label": "MouseBenchUpdate（台架 0x31B 与本板 Pitch 余量）",
+      "sceneId": "s_input",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_input"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "本拍 rc_input 与 rc_online、EP mouse_bench_enable（默认1）、mouse.x。",
+      "process": "维护台架免 EP 门控（左使能杆状态机+右杆下拨）；ok 时按新 rc_frame_seq 累加 yaw_total_cmd（0.0015 rad/count），同时累计本板 Pitch 余量。",
+      "produces": "CAN1 0x31B（5 ms 持续发 acc/seq/valid/0）；本板 Pitch 余量 mouse_pitch_rem_angle。",
+      "conditions": [
+        "未激活也发 0x31B 心跳（valid=0），由接收端 30 ms/valid 门控。",
+        "正式固件 #if GIMBAL_BENCH 不编译此模块。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/mouse_bench.c",
+          "symbol": "MouseBenchUpdate",
+          "line": 46,
+          "endLine": 121
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_cmd_isr",
+      "label": "0x312 CANComm 中断组包与 CRC 校验",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "CAN1 StdId=0x312 的物理分包（每帧 ≤8 字节），期望完整包长 38+4=42 字节",
+      "process": "在 CAN1 RX ISR 中按 's' 头与长度字节(38)对齐状态机，拼接进 raw_recvbuf；超长则 CANCommResetRx；凑满 42 字节校验尾字节 'e' 与 crc8(数据段38B)，通过则 memcpy 38B 到 unpacked_recv_data、update_flag=1、DaemonReload(comm_daemon)",
+      "produces": "chassis_cmd_can->unpacked_recv_data 与 update_flag=1，守护 temp_count 重载为 10",
+      "conditions": [
+        "只接受固定长度 38 字节负载（can_comm.c:33）",
+        "CRC8 或尾字符不符则丢弃且不喂狗、不置 update_flag",
+        "运行在 ISR 上下文，不在回调里解算业务字段"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/modules/can_comm/can_comm.c",
+          "symbol": "CANCommRxCallback",
+          "line": 26,
+          "endLine": 71
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_cmd_poll",
+      "label": "ChassisCommandReceive 快照消费与断联回退",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "chassis_cmd_can 的 update_flag 与 unpacked_recv_data、CANCommIsOnline(chassis_cmd_can)",
+      "process": "关中断保护下检查在线：离线则 received=0、清 update_flag；在线且有更新则 memcpy 完整 38B 到 *cmd 并清 update_flag（CANCommGet）。非键鼠/Yaw 逻辑分支外，设置 yaw_park、yaw_rate、yaw_permitted 与回正按键边沿；正式 DBUS 下维护 formal_yaw_mouse_link / formal_yaw_mouse_acc / formal_yaw_mouse_ms",
+      "produces": "*cmd 快照（正式为 dt7_intent）、返回 first（本次前未 received 的沿）、yaw_rate、yaw_permitted、yaw_park、formal_yaw_mouse_*",
+      "conditions": [
+        "!CANCommIsOnline → received=0 并写回退帧 {mode=CHASSIS_NO_FOLLOW, park=CHASSIS_PARK_LINK_LOST, jump=CANCEL}（134-137 行）",
+        "yaw_permitted = received && yaw_enable==1 && |yaw_rate|<=1（169 行）",
+        "yaw_park = received && park_command==CHASSIS_PARK_REQUEST（163 行，断联不伪造停放）",
+        "periodMs 正式 1 ms（ChassisTask），GIMBAL_BENCH 为 2 ms（DebugModeTask）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis_command.c",
+          "symbol": "ChassisCommandReceive",
+          "line": 103,
+          "endLine": 176
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_cmd_kbd",
+      "label": "RobotKeyboardUpdate 键鼠/摇杆本地映射",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "dt7_intent 复制出的 chassis_cmd_recv（chassis_mode、keyboard.keys、stick、yaw_enable、park_command）、yaw_relative_angle、yaw_position_valid、lead(yaw_target-yaw 超前量)、dt=0.001",
+      "process": "非键鼠且非摇杆模式直接返回；!yaw_enable 或 !park RUN 强制 CHASSIS_NO_FOLLOW 并清零 vx/vy/wz/spin。摇杆 CHASSIS_DT7_STICK → CHASSIS_WHEELLEG_DRIVE，vx=StickFraction(forward)*1.5，wz=-StickFraction(turn)*2；键鼠模式处理 R 切小陀螺、C 切速度挡{0.5,1,1.5}、Z 切腿长挡{0.15,0.25,0.35}，用 ChassisFollowStep 依偏角 relative 计算对齐方向后的 vx 与 ChassisFollowTurn 计算 wz",
+      "produces": "就地改写 chassis_cmd_recv 的 mode、vx、wz、spin_command、leg_length_target、rc_forward（vy 清零，不做侧移）",
+      "conditions": [
+        "键鼠行驶需 cmd->yaw_enable && park_command==CHASSIS_PARK_RUN，否则转 NO_FOLLOW 且速度清零（29-40 行）",
+        "!yaw_position_valid 或 yaw_relative_angle 非有限时不平移（转 NO_FOLLOW），小陀螺 spin=1 除外（62-67 行）",
+        "ChassisFollowStep 偏角误差距离 <0.1745 rad(10°) 内按余弦渐增车速，>2° 标 aligned"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/robot_keyboard.c",
+          "symbol": "RobotKeyboardUpdate",
+          "line": 24,
+          "endLine": 78
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_cmd_yaw_if",
+      "label": "ChassisYawCommand 许可与速度接口",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "静态变量 yaw_rate、yaw_park、yaw_permitted 以及实时 CANCommIsOnline(chassis_cmd_can)",
+      "process": "短临界区读出 yaw_rate 与 yaw_park，allowed 返回 yaw_permitted && CANCommIsOnline（额外再查一次实时在线状态，防止快照尚未轮询但守护已离线）",
+      "produces": "*rate、*park、allowed (uint8_t)",
+      "conditions": [
+        "allowed 必须 CANCommIsOnline 实时在线",
+        "正式 GimbalYawControl:119 每 2 ms 调用一次",
+        "GIMBAL_BENCH 下 GimbalYawControl 不调用本函数"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis_command.c",
+          "symbol": "ChassisYawCommand",
+          "line": 79,
+          "endLine": 88
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_cmd_mouse_pool",
+      "label": "ChassisYawMouseStep 正式鼠标余量池",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "formal_yaw_mouse_link、formal_yaw_mouse_acc、formal_yaw_mouse_ms（来自 0x312）、run（GimbalYawControl 传入的 permitted）、dt=0.002",
+      "process": "计算 on = run && link && (HAL_GetTick()-rx_ms < 50)；关中断保护余量池：off 时清余账 rem=0、基准对齐 consumed=acc、prev_on=0；on 时取累计角差值 delta（首拍 prev_on=0 取 0），入账到 rem 并夹紧 ±1.0 rad，rate=clamp(rem/0.012, ±6.0 rad/s)，step=rate*dt，rem-=step",
+      "produces": "本 2 ms 拍的目标角增量 step (rad) 与 *active=on",
+      "conditions": [
+        "50 ms 新鲜度 FORMAL_YAW_MOUSE_TIMEOUT_MS=50（chassis_command.c:14），独立于 ~100 ms CANComm 守护",
+        "上限 6.0 rad/s、时间常数 0.012 s、余量上限 1.0 rad（11-13 行）",
+        "CANComm 在线条件通过 run（permitted 含 ChassisYawCommand 的 CANCommIsOnline）与 link（received）间接生效"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis_command.c",
+          "symbol": "ChassisYawMouseStep",
+          "line": 22,
+          "endLine": 62
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "board_s_cmd_note",
+      "label": "0x312 保护优先级说明",
+      "sceneId": "s_cmd",
+      "scenePath": [
+        "root",
+        "s_cmd"
+      ],
+      "board": "跨板/系统",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "s_drive_zero",
+      "label": "ChassisZeroForceEdge 零力门与陀螺零偏标定",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "zero_force（hard_stop || chassis_park_state==CHASSIS_PARK_STOPPED）、confirm_recovery、本地 INS Gyro[2]",
+      "process": "进入沿停全部 4 个 DM 关节电机与 2 个 DJI 轮电机并把所有参考清零（468-480 行），复位台阶/打滑/保护锁存；退出沿重新使能六电机、清 drive/lock/standing/spin 锁存、把 yaw_ctrl 对齐当前 IMU Yaw 并调 Recovery_NotifyZeroForceExit；zero_force=1 期间标定 gyro_z_bias（前 2000 拍均值 + 之后慢 EMA，|gz|<0.05 rad/s 门限），清零调试力矩项并返回 1",
+      "produces": "zero_now 返回标志、zero_force 进入/退出沿电机停/使能动作、gyro_z_bias",
+      "conditions": [
+        "zero_now=1 时 ChassisTask 仍先执行腿部运动学、BalanceObserve(freeze=1)、过速保护统计，然后在 1089-1090 行直接 return 不出控制指令",
+        "正式 CAN 断联通过 LINK_LOST→PARK_STOPPED 汇入此路径",
+        "退出零力非 FLIP 状态时一律回 S0 PRS_DETECT 重判位形"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisZeroForceEdge",
+          "line": 459,
+          "endLine": 561
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_obs",
+      "label": "腿部运动学与 BalanceObserve 十维观测",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "ChassisTask 前段（1005-1023 行）已由关节/轮电机位置速度算好的 r_leg/l_leg/r_wheel/l_wheel、本地 INS（Yaw/Pitch/Gyro/Accel）、slip_dbg.slip、balance_observe_freeze",
+      "process": "打滑时冻结 s/ds 并在退出沿按差值续接（121-152 行）；写 yaw/dyaw、phi=-Pitch、dphi=-Gyro[0]、左右腿世界系 θ 与腿长（限幅上限）；组装 State_Input_s 调 State_Update（200-203 行）；在 state_comp/state_ctrl_s/state_ctrl_ds 开启时用状态估计 s_est/v_est 加一次性对齐偏置接管 s/ds（216-245 行）；ChassisTask 随后在 1100-1106 行用 yaw_ctrl 覆盖去零偏航向",
+      "produces": "ten_balance_observe（s, ds, yaw, dyaw, phi, dphi, l/r_theta, l/r_dtheta, l/r_leg_length）",
+      "conditions": [
+        "phi = -Pitch*DEGREE_2_RAD（底盘模型正方向定义，LQR x[8] 消费）",
+        "l_theta = 腿长摆角 - Pitch 机体倾角",
+        "平衡观测在零力态冻结 s/ds 但腿长/角度仍更新"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/balance.c",
+          "symbol": "BalanceObserve",
+          "line": 113,
+          "endLine": 248
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_cmdt",
+      "label": "ChassisCommandTargets 遥控模式目标生成",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "chassis_cmd_recv（chassis_mode、vx、wz、spin_command、leg_length_target、jump 门控）、ten_balance_observe、protected_air_at_start",
+      "process": "腿长挡位目标夹 [0.15,0.40] m 并按 leg_switch_rate(0.0005 m/tick) 斜坡逼近（0 则取 rec_l_rise=0.25）；STANDING_TEST 模式除首拍锚定 yaw_target 外其余目标全零；CHASSIS_WHEELLEG_DRIVE 模式 |vx|>0.02 m/s 时 ds_target=vx 且 s_target 跟随 s，否则 ds_target=0；wz 或 spin_command*spin_wz(6 rad/s) 积分进 yaw_target，spin 开启设 dyaw_target=spin_wz*spin_cmd，普通转向 dyaw_target=turn_speed（2026-12-25 起不再置0）；其他锁定/NO_FOLLOW 模式在进入沿冻结当前 s 与 yaw；最后 WrapPi 防 yaw_target 跨 ±π 跳变",
+      "produces": "写入 ten_targets（s_target, ds_target, yaw_target, dyaw_target 等）及 drive_out / turn_speed_out",
+      "conditions": [
+        "只有 prone_rec_state==PRS_DONE 且非恢复段接管等才最终形成平衡目标（后续 Recovery_Update 可覆盖）",
+        "wheel_block_mask 非零时 LQR 内部会把空侧轮力矩清零并对摆角走 air_pid"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisCommandTargets",
+          "line": 619,
+          "endLine": 748
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_overspeed",
+      "label": "过速保护与打滑状态观测门控",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "左右轮缘速度 l_wheel.l_dx/r_wheel.r_dx、chassis_IMU_data->Gyro[2]-gyro_z_bias、chassis_cmd_recv.vx/wz/spin_command、prone_rec_state、lift_top",
+      "process": "Slip_Update 仅在 slip_enable!=0 且 (slip_gate_bypass 或 PRS_DONE&&lift_top) 时运行（931-936 行）；过速保护统计平均轮缘速度 v_now，仅在无有效运动指令（|vx|<0.02、|wz|<os_wz_idle(0.1)、spin==0）且 PRS_DONE(或 bypass) 且 v_now>os_vmax(0.6 m/s) 时累加计数，连续 os_ticks(100) 拍后 os_active=1、os_scale_now=os_scale(0.4)，脱离条件立即清零计数（1058-1087 行）",
+      "produces": "slip_dbg（供 BalanceObserve 冻结及 ChassisMotorOutput 单侧削力）与 os_scale_now（供 ChassisMotorOutput）",
+      "conditions": [
+        "过速削力只削轮力矩不削腿力，且明确排除有行驶/转向指令的情况防破坏平衡",
+        "打滑判据先于过速判据生效：ChassisMotorOutput 中 slip 触发时不再叠加 os_scale_now 双重削减"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisTask (打滑检测与纵向过速保护段)",
+          "line": 931,
+          "endLine": 1087
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_lqr",
+      "label": "LQR 十维反馈",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "ten_balance_observe、balance_ref（含腿长插值 theta_offset）、control_targets、wheel_block_mask、options（死区/缩放）、chassis_dbg 上一拍实际力矩",
+      "process": "按平均腿长 L_avg 以 ±0.01 m 迟滞选 8 组 K 表之一；构造 x[10]=观测-目标（x[0] 可带 position_deadband）；非空侧 u[i]+=rate*K[i][j]*x[j]*scale，空侧轮力矩保持 0 且摆角用 air_pid 替代；仅当 wheel_block_mask==0 且 prone_rec_state==PRS_DONE 时 leso_update 更新 14 维观测器；最后写 control_datas = -u - les_d*les_gain*leso_comp_gain",
+      "produces": "four_control_datas.l_Tw, r_Tw, l_Tp, r_Tp 以及 leso_dhat 等观测输出",
+      "conditions": [
+        "默认 rate=1、leso_comp_gain 与 leso_enable 为全局 EP 参数（leso_comp_gain 默认 0.6，见 369 行注释）",
+        "非完整接管阶段 leso_state.inited=0，账目作废防误补偿",
+        "结果只是名义力矩，随后会被 Recovery 覆盖与 out_gate 清零"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 214,
+          "endLine": 376
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_rec",
+      "label": "Recovery 输出覆盖与腿长/横滚/气弹簧合成",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "LQR 输出 four_control_datas、prone_rec_state、rec2_ramp、cur_l/cur_r、l/r_theta_body、腿长目标与实测、roll_rad、重力/气弹簧参数",
+      "process": "先调 ChassisApplyRecoveryOverride（1463 行，PD 覆盖或斜坡混合），再算左右腿长 PID（Kp=leg_kp_pos=1600，误差带外限幅 rec_push_max=60 N，带内 150 N）、Roll 补偿 dF_roll（rec_pd 阶段为 0，限幅 ±60 N）、分阶段重力前馈 grav_ff（S1 为 0，PD 段小前馈，S4 斜坡渐入，常态 LEG_GRAVITY_FF=50 N），合成 l/r_Tleg；算 out_gate（PRS_DETECT 或未武装 PRS_FLIP）后扣气弹簧力，out_gate 时把 Tp/Tw/Tleg 全清 0；最后 VMC_Calc/l_VMC_Calc 映射关节力矩",
+      "produces": "r_leg_motor_torques 与 l_leg_motor_torques 四个关节基础力矩、four_control_datas.l_Tw/r_Tw",
+      "conditions": [
+        "out_gate = (prone_rec_state==PRS_DETECT || (PRS_FLIP && !prot_armed))（1581-1582 行）",
+        "out_gate 在 VMC 之前清零所有通道，因此后续摩擦前馈与轮输出也被阻断（blocked=1）",
+        "腿长误差带 rec_push_band=0.02 m"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisTask (输出覆盖与 Tleg/VMC 段)",
+          "line": 1462,
+          "endLine": 1599
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_vmc",
+      "label": "VMC_Calc / l_VMC_Calc 雅可比映射",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "four_control_datas 的 Tleg(虚拟腿长力 N) 与 Tp(髋摆矩 N·m)、腿长夹角 beta（r_beta/l_beta）",
+      "process": "LegLengthJacobian 算 dl/dβ=g，按 Tf=-g*F+0.5*Tp、Tb=+g*F+0.5*Tp 分配关节力矩；左腿因运动学前取过负号再取反一次还原电机坐标",
+      "produces": "r_leg_motor_torques.r_Tf/r_Tb、l_leg_motor_torques.l_Tf/l_Tb",
+      "conditions": [
+        "在 chassis.c:1598-1599 被调用",
+        "纯代数映射，不直接写电机寄存器"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/VMC.c",
+          "symbol": "VMC_Calc / l_VMC_Calc",
+          "line": 18,
+          "endLine": 37
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_drive_mout",
+      "label": "ChassisMotorOutput 摩擦前馈与执行器写入",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "VMC 关节基础力矩、l/r_Tw、plan_l/plan_r（length_step/theta_speed）、joint_friction_nm/wheel_friction_nm、out_gate、wheel_block_l/r、slip_dbg、os_scale_now、drive 与 turn_speed",
+      "process": "非 out_gate 时用 JointReferenceSpeed 算 4 关节参考速度；对 4 关节和 2 轮分别调 MotorTorqueWithFriction（blocked 时连基础力矩一起清 0 返回 0，chassis_friction.c:45-68），关节写 DMMotorSetCtrlMode(DM_CTRL_TORQUE)+DMMotorSetRef；轮力矩乘 wheel_scale（slip 触发时按转速方向只削空转一侧，否则乘 os_scale_now）并乘 l/r 方向系数后 DJIMotorSetRef",
+      "produces": "DM 电机 pid_ref（4 关节）与 DJI 电机参考（左右 M3508）",
+      "conditions": [
+        "wheel_gate = (prone_rec_state <= PRS_PUSH || PRS_FLIP || PRS_QUICK)（830-832 行）强制轮力矩清零，态1~3、态6、态7 不用轮",
+        "实际 CAN 发送由 DMMotorTask(每电机 2ms MIT 帧) 与 StartMOTORTASK(1ms DJIMotorControl) 执行"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisMotorOutput",
+          "line": 796,
+          "endLine": 878
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "board_s_drive_note",
+      "label": "s_drive 构建差异说明",
+      "sceneId": "s_drive",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive"
+      ],
+      "board": "底盘板",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "s_imu_bmi_ekf",
+      "label": "INS_Init / INS_Task 四元数 EKF 与偏置扣除",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "云台本地 BMI088（SPI）陀螺与加速度计；全局 ins_yaw_offset_deg。",
+      "process": "BMI088_Read 与四元数 EKF 更新 QEKF_INS；对外姿态 INS.Yaw = wrap180(QEKF_INS.Yaw − ins_yaw_offset_deg)、INS.YawTotalAngle 同样扣除偏置（内部 EKF 四元数本身不改写）；末尾 VisionSetAltitude 更新 USB 视觉姿态。",
+      "produces": "att->Yaw（°）、att->Gyro[Z]（rad/s）、att->Roll（物理俯仰原始槽位，°）等 attitude_t 字段。",
+      "conditions": [
+        "1 ms vTaskDelayUntil 循环（formal 校准后升优先级 AboveNormal，bench 保持 BelowNormal）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/modules/imu/ins_task.c",
+          "symbol": "INS_Init",
+          "line": 81,
+          "endLine": 117
+        },
+        {
+          "path": "gimbal/modules/imu/ins_task.c",
+          "symbol": "INS_Task",
+          "line": 120,
+          "endLine": 188
+        },
+        {
+          "path": "gimbal/modules/imu/ins_task.c",
+          "symbol": "INS.Yaw 扣 ins_yaw_offset_deg 段",
+          "line": 166,
+          "endLine": 174
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_imu_zero_step",
+      "label": "ImuYawZeroRxStep（0x31D → IMU 零点偏置）",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "cmd_rx 快照（target °, active, tick）与 QEKF_INS.YawTotalAngle。",
+      "process": "fresh = seen && active && age<50 ms：以 wrap_deg180 最短路径按限速 imu_zero_track_deg_per_s（默认 500°/s，夹 50–1000）每 1 ms 步进逼近 target，反解 ins_yaw_offset_deg = YawTotalAngle − smooth。",
+      "produces": "写全局 ins_yaw_offset_deg 与观测 imu_zero_smooth_deg，供同一拍随后执行的 INS_Task 使用。",
+      "conditions": [
+        "超 50 ms 或 active=0 → 立即停跟踪并冻结当前偏置（不回 0）。",
+        "仅 bench-gimbal 由 DebugModeInit 初始化并调用；手动重触发回正不发 0x31D 故不改偏置。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/imu_yaw_zero_rx.c",
+          "symbol": "ImuYawZeroRxStep",
+          "line": 61,
+          "endLine": 94
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_imu_pitch_pub",
+      "label": "PitchImuPublish 物理俯仰标定",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "att->Roll（°）、att->Gyro[Y]（rad/s）、BMI088LastReadValid()。",
+      "process": "样本有效（有限且 |deg|≤180.01）才更新 latest 缓存；输出 sign×remainder(deg−zero, 360)，sign=pitch_imu_sign(默认−1)、zero=pitch_imu_zero_deg(默认0)。",
+      "produces": "物理上仰角 pitch_deg（°），供 0x315 的 pitch 字段与 bench 视觉桥；采样无效返回 NAN 使整帧 0x315 被丢弃。",
+      "conditions": [
+        "云台板相对水平旋转 90° 安装，所以物理俯仰在 INS.Roll 槽而非 INS.Pitch。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/pitch_imu.c",
+          "symbol": "PitchImuPublish",
+          "line": 20,
+          "endLine": 40
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_imu_tx315_pack",
+      "label": "GimbalImuTxSend（0x315 定点打包与让路）",
+      "sceneId": "s_imu",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_imu"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "att->Yaw、att->Gyro[Z]、pitch_deg、command_busy 与 CAN1 空闲邮箱。",
+      "process": "seq++ 后检查量程；写 3×int16（deg×100 / rad/s×1000 / deg×100）+ uint16 seq；临界区查 !command_busy 且邮箱非空后 CANTransmit(timeout=0)。",
+      "produces": "CAN1 0x315 裸 8B 帧（对应上层「姿态样本」输出）。",
+      "conditions": [
+        "command_busy（正在发 0x312）或邮箱满或 pitch=NAN 直接丢弃并 drops++，不阻塞 INS。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/gimbal_imu_tx.c",
+          "symbol": "GimbalImuTxSend",
+          "line": 35,
+          "endLine": 58
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_att_isr",
+      "label": "ReceiveImu 0x315 中断解析与序号门控",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "CAN1 StdId=0x315 ISR 帧（can->rx_buff, rx_len），发送端 2 ms 周期但允许丢帧",
+      "process": "检查 DLC==8；小端读 yaw(0..1)、speed(2..3)、pitch(4..5)、seq(6..7)；量程过滤 yaw/pitch ∈[-18000,18000] 且 speed!=INT16_MIN；now=HAL_GetTick()：首帧或距上次接收 ≥20 ms 则 ++latest.epoch，否则 delta=(uint16)(seq-latest.seq)，若 delta==0 或 >=0x8000 直接丢弃（不刷新 tick）；正常则累加丢帧统计并更新 latest 各字段、count++",
+      "produces": "更新 static volatile ImuFrame latest（含新 tick、seq、epoch、count/lost）",
+      "conditions": [
+        "重复或倒退序号帧不刷新 tick，因此不能靠重发旧帧续命 IMU 在线状态",
+        "超过 20 ms 间隔后第一帧自动开新 epoch 且不记 lost"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/gimbal_imu_rx.c",
+          "symbol": "ReceiveImu",
+          "line": 58,
+          "endLine": 85
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_att_update",
+      "label": "GimbalImuRxUpdate 多圈展开与在线状态",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "latest 快照（临界区拷贝）",
+      "process": "无首帧(f.epoch==0)早退；算 age_ms、同步 count/lost/seq 观测值；age_ms >= GIMBAL_IMU_TIMEOUT_MS(20 ms) 时置 gimbal_imu_online=0 并早退（保留末值）；否则跨 epoch 时 turns=0，否则按单圈差 ±18000 调整圈数，计算 gimbal_imu_restarted、调 UpdateYawSpeed，更新连续 yaw_imu_angle_deg / rad 的 yaw_imu_angle、pitch_imu_angle_deg (°)、yaw_imu_diff_deg（编码器相对角减 IMU 单圈角，WrapPi 后转 °）并置 gimbal_imu_online=1",
+      "produces": "yaw_imu_angle (rad)、yaw_imu_angle_deg (°)、pitch_imu_angle_deg (°)、yaw_imu_diff_deg、gimbal_imu_online、gimbal_imu_restarted、gimbal_imu_age_ms 等",
+      "conditions": [
+        "断链不臆测丢失圈数，恢复首圈重置 turns=0（116-118 行）",
+        "正式与 GIMBAL_BENCH 每 2 ms 调用（robot_task.h:40 或 debug_mode.c:35）",
+        "pitch_imu_angle_deg 仅供观测，不控制任何电机"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/gimbal_imu_rx.c",
+          "symbol": "GimbalImuRxUpdate",
+          "line": 94,
+          "endLine": 135
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_att_lpf",
+      "label": "UpdateYawSpeed 转速低通（按帧去重推进）",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "ImuFrame 指针、restart 标志、参数 yaw_imu_lpf_hz（默认正式 32 Hz、GIMBAL_BENCH 145 Hz，第 12 行）",
+      "process": "非 restart 且 frame->count == speed_count 时直接 return（同一帧被控制任务重复读到时不重复推进滤波）；否则 raw=frame->speed*0.001 (rad/s)，按真实 elapsed_ms 算一阶低通 alpha=1-exp(-2π*0.001*elapsed_ms*hz)，restart 或 hz 非正时直接预置 raw，否则 LowPassStep 平滑",
+      "produces": "yaw_imu_speed (rad/s)、yaw_imu_speed_deg (°/s)、yaw_imu_speed_filtered (rad/s，Yaw 速度环反馈)",
+      "conditions": [
+        "滤波按接收帧计数去重推进，避免 500 Hz 控制环高于 IMU 到达率时把滤波时间常数缩短",
+        "yaw_imu_lpf_hz 是 YAW_PARAM 变量（正式落在 flash 或固定参数区，yaw_imu_lpf_hz 非正可旁路滤波）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/gimbal_imu_rx.c",
+          "symbol": "UpdateYawSpeed",
+          "line": 31,
+          "endLine": 50
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_att_plot_align",
+      "label": "YawAlignmentUpdate 零点绘图对齐（仅台架）",
+      "sceneId": "s_att",
+      "scenePath": [
+        "root",
+        "s_att"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "running（debug_mode.c:37 传入 VisionBenchEnabled() || MouseYawLinkActive()）、encoder_deg=yaw_actual_angle_deg、target_deg=yaw_target_angle_deg、speed_rad_s=yaw_actual_speed、position_valid=yaw_position_valid，以及 yaw_imu_angle_deg/gimbal_imu_online/yaw_imu_speed/gimbal_imu_seq",
+      "process": "默认 yaw_align_enable = 0（第 11 行！注意 yaw_alignment.h:5 旧注释写“默认 1”，以源码为准）：!online || !yaw_align_enable 分支清采样计数和 yaw_align_valid；当 !running 时额外把 feedback_offset_deg 清 0（71-72 行），online 但关闭 enable 且 running=1 时保持旧 offset。只有 yaw_align_enable=1 且 !running 且双速 |v|<=0.04 rad/s 时才用 150 个不同 IMU seq 样本学 encoder_zero/imu_zero（均值收敛），非运行时把 feedback_offset_deg 更新为 encoder_zero-imu_zero（92-93 行）；运行中锁定偏置，更新 yaw_plot_* 显示量",
+      "produces": "yaw_align_valid、yaw_plot_target_deg / encoder_deg / imu_deg / 三种 err_deg 等绘图变量，以及内部 feedback_offset_deg",
+      "conditions": [
+        "yaw_align_enable 默认 0，必须由 EP 显式开启（10 行注释）",
+        "running 当前定义 = VisionBenchEnabled() || MouseYawLinkActive()（debug_mode.c:37），即视觉台架或鼠标源接管时算 running",
+        "不会回写控制目标和反馈：YawAlignedImuAngle()（54-58 行）全工程无调用者，GimbalYawControl 直接用原始 yaw_imu_angle"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_alignment.c",
+          "symbol": "YawAlignmentUpdate / yaw_align_enable",
+          "line": 60,
+          "endLine": 101
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_yaw_pos",
+      "label": "YawPositionUpdate 编码器展开与机头偏角",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "online（电机 init_flag && motor_daemon 在线）、sample.position(raw)、total_position(total)、zero=yaw_zero_angle(1.72408)、sign=yaw_sign(1)",
+      "process": "离线或非有限直接清 anchored/valid 返回 0；若相邻帧 total 跳变 >YAW_JUMP_RAD(0.5 rad) 或 zero/sign 变化则判跳变撤锚一次；首次用 WrapPi(sign*(raw-zero)) 定初始方向锚角 anchor_angle；随后 yaw_actual_angle=anchor_angle+sign*(total-anchor_total)、yaw_relative_angle=WrapPi(yaw_actual_angle)",
+      "produces": "yaw_relative_angle（机头偏角）、yaw_actual_angle、yaw_position_valid，返回 located",
+      "conditions": [
+        "DM MIT 回绕周期 25 rad 非 2π 整数倍，用 total 差值而非逐帧 raw 取模（62 行注释）",
+        "0.5 rad/2ms 跳变门防解算错圈直接追目标"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/gimbal/yaw_position.c",
+          "symbol": "YawPositionUpdate",
+          "line": 33,
+          "endLine": 73
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_yaw_reset",
+      "label": "YawReset 撤力与目标锚定",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "angle（通常传入当前 IMU feedback 角）、yaw_motor 实例",
+      "process": "DMMotorStop(yaw_motor)（stop_flag=MOTOR_STOP）、DMMotorSetRef(0)、PIDReset 角度/速度环、yaw_target_angle=angle、yaw_torque=yaw_speed_ref=0、复位 YawRateFF 与 YawComp；台架额外清调试量",
+      "produces": "Yaw 电机进入零力矩输出（DMMotorTask 把 torque_des 强制写 0），目标角对齐当前反馈避免下次切入突跳",
+      "conditions": [
+        "由 GimbalYawControl 在 !permitted 或 !active 每拍调用（170 行）",
+        "不会在离线时保持最后驱动力矩"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/gimbal/gimbal_yaw.c",
+          "symbol": "YawReset",
+          "line": 71,
+          "endLine": 90
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_yaw_mit_write",
+      "label": "DMMotorSetRef / 写入 Yaw 电机 pid_ref",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "GimbalYawControl 或 YawReset 算出的最终力矩/停使能标志。",
+      "process": "DMMotorSetRef 只更新电机实例的 pid_ref 与 stop_flag（不在控制环里直接阻塞发包）；独立 DMMotorTask 每 2 ms 打包 MIT 帧经 CAN1 发往电机 ID=6。",
+      "produces": "底盘 CAN1 上发往 Yaw DM4310（ID=6）的 MIT 力矩帧。",
+      "conditions": [
+        "与跨板逻辑帧共用物理 CAN1（1 Mbps）：YAW 电机帧 ID=6、关节 DM ID=2–5。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/modules/motor/DMmotor/dmmotor.c",
+          "symbol": "DMMotorSetRef",
+          "line": 121,
+          "endLine": 128
+        },
+        {
+          "path": "chassis/modules/motor/DMmotor/dmmotor.c",
+          "symbol": "DMMotorTask（2 ms MIT 帧发出）",
+          "line": 166,
+          "endLine": 283
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_yaw_home_align_tx",
+      "label": "YawHomeStep（台架回正，含 0x31D 触发）",
+      "sceneId": "s_yaw",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_yaw"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "feedback_ok（编码器在线且 0x315 在线）、yaw_relative_angle、cmd_ok 与 EP 触发。",
+      "process": "S_IDLE →（自动回正使能开且反馈就绪满100ms）→ StartAlign 发首帧并进 S_ALIGN（窗口内 ≥5ms 发 active=1，后 80ms settle 发 active=0）→ S_TURN 限速回零位 → S_DONE。手动重触发跳过 S_ALIGN。",
+      "produces": "回正状态字 yaw_home_state、回正目标角覆盖与 CAN1 0x31D 上行帧。",
+      "conditions": [
+        "仅 GIMBAL_BENCH；反馈丢失或超 5 s 进 S_FAULT。",
+        "手动重触发（EP yaw_home_trigger）直接 EnterTurning，不发 0x31D、不改偏置。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_home.c",
+          "symbol": "YawHomeStep",
+          "line": 110,
+          "endLine": 220
+        },
+        {
+          "path": "chassis/application/debug_mode/yaw_home.c",
+          "symbol": "SendAlignFrame",
+          "line": 50,
+          "endLine": 65
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_vision_sp_snap",
+      "label": "SPProtocolGetSnapshot 视觉快照读取",
+      "sceneId": "s_vision",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_vision"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "USB CDC 接收的上位机 SP 协议帧解析缓存（SPSnapshot）。",
+      "process": "拷贝当前快照并判 fresh：快照存在、count!=0、target.mode!=0 且 HAL_GetTick()−tick < 80 ms；结合 ready（pitch_imu_sign==−1、zero==0 且参数有限）决定 fresh。",
+      "produces": "SPSnapshot s（count/yaw/pitch/yaw_vel/yaw_acc/mode）与 fresh 标志。",
+      "conditions": [
+        "超时 >80 ms 或无目标（mode=0）时 fresh=0，但 0x317 仍按心跳发 yaw=0/mode=0。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/modules/master_machine/sp_protocol.c",
+          "symbol": "SPProtocolGetSnapshot",
+          "line": 62,
+          "endLine": 70
+        },
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "快照新鲜度 fresh 与 ready 判定",
+          "line": 49,
+          "endLine": 61
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_vision_pitch_local_fn",
+      "label": "VisionPitchTarget（本板本地俯仰目标）",
+      "sceneId": "s_vision",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_vision"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "SPProtocolGetSnapshot 的本机 s.target.pitch（rad）与输入角量程。",
+      "process": "直接读取本机 USB 收到的 SPSnapshot.target.pitch，不做跨板 CAN 收发；PitchTestUpdate 在源选择中预填 target=feedback_angle 并调用它。",
+      "produces": "返回给本板 PitchTestUpdate 的视觉俯仰目标（弧度转控制坐标）。",
+      "conditions": [
+        "绝不把该值误认为从 CAN 0x317 解包——0x317 载荷里只有 yaw，没有 pitch。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/vision_target_tx.c",
+          "symbol": "VisionPitchTarget",
+          "line": 101,
+          "endLine": 108
+        },
+        {
+          "path": "gimbal/application/debug_mode/pitch_test.c",
+          "symbol": "PitchTestUpdate 调用视觉俯仰源",
+          "line": 60,
+          "endLine": 74
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_ff_rx_t",
+      "label": "ReceiveTarget 接收 0x317 角度与使能",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "CAN1 0x317 裸帧（云台 VisionTargetUpdate 在新视觉帧/状态变化时或 20 ms 心跳发送）",
+      "process": "DLC==8、yaw float 有限且 |yaw|<=3.142 rad 后更新 vision_yaw_rx.tick、seq(4..5)、enable=(p[7]==1)、valid=(p[6]!=0)；仅当 p[6]!=0 时写 yaw 并刷新 fresh_tick",
+      "produces": "vision_yaw_rx 的角度/序号/使能/有效位/心跳字段",
+      "conditions": [
+        "seq 取自 s.count 低 16 位（发送端）",
+        "p[6] 在发送端是视觉 mode，非 0 才更新 yaw"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/vision_target_rx.c",
+          "symbol": "ReceiveTarget",
+          "line": 43,
+          "endLine": 62
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_ff_rx_f",
+      "label": "ReceiveFeedforward 接收 0x319 速度/加速度前馈",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "CAN1 0x319 裸帧（仅在新视觉帧时与 0x317 背靠背发送，无独立心跳）",
+      "process": "DLC==8；先把 ff_valid=0，memcpy vel(p+2,2B int16) 与 acc(p+4,4B float)；若 acc 非有限直接返回；否则写 ff_seq(p0..1)、yaw_vel=vel*0.001 (rad/s)、yaw_acc=acc (rad/s²)、ff_tick=now、ff_valid=1",
+      "produces": "vision_yaw_rx 的前馈字段 ff_seq/yaw_vel/yaw_acc/ff_tick/ff_valid",
+      "conditions": [
+        "不更新心跳 tick 或 enable（只有 0x317 能喂使能狗）",
+        "允许与 0x317 任意先后到达，因各自存缓冲靠 seq 配对"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/vision_target_rx.c",
+          "symbol": "ReceiveFeedforward",
+          "line": 26,
+          "endLine": 41
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_ff_rff",
+      "label": "YawRateFFUpdate 本地目标角速度估算",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "yaw_target_angle（连续目标角 rad）、source=3、EP 参数 yaw_rate_ff_enable(默认1)、yaw_rate_ff_gain(0.3，正式/台架统一)、yaw_rate_ff_lpf_hz(台架38/正式200 Hz)、yaw_rate_ff_max(台架7/正式5 rad/s)",
+      "process": "开关关或参数越界时复位并返回 0；source 变化时复位重建基准；调 TargetRateUpdate(dt=0.002)：一阶差分求 raw 速度、先限幅再按 cutoff 做低通滤波；乘 gain 输出",
+      "produces": "本拍本地速度前馈分量 ff（用于叠加到 yaw_speed_ref），同时内部 rate_estimator 始终推进",
+      "conditions": [
+        "在 GimbalYawControl:266 每拍无条件先调本地函数推进估算器，只有 vision.ff_valid 与开关全通过时才用视觉速度覆盖其输出值（268-273 行）",
+        "所以序号失配/0x319 丢失时平滑落回本地估算速度前馈，不会突变或归零（估算器有状态）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_compensation.c",
+          "symbol": "YawRateFFUpdate",
+          "line": 66,
+          "endLine": 84
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_ff_comp",
+      "label": "YawComp / YawVisionComp 加速度与摩擦前馈",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "angle（编码器角）、speed（编码器机械角速度）、ref(yaw_speed_ref)、acc（台架为 vision.ff_valid ? vision.acc : NAN，正式为 YawComp 内部 NAN）及全局 FF 参数",
+      "process": "yaw_ff_enable 关闭则复位返回 0；算正弦/余弦/重力项(参数默认 g_sin/g_cos 为 0)+yaw_ff_velocity*ref；始终推进本地加速度估算 accel=(ref-filtered)/(0.03+dt)（一阶滤波 filtered）；yaw_ff_accel_enable 下：台架若 yaw_vision_acc_ff_enable==1 且 acc 有限则加 yaw_vision_inertia(0.0003)*clamp(acc,±100)，否则回退加本地 yaw_ff_inertia(台架0.009/正式0.04)*clamp(accel,±100)；随后叠加运动方向摩擦+yaw_ff_kick_torque 换向冲击衰减项、reverse 补偿、超速制动与零速阻尼",
+      "produces": "返回基础前馈力矩分量（叠加到 torque，gimbal_yaw.c:291-298）",
+      "conditions": [
+        "注释 178 行明确“始终推进本地估算器，失配时回退；两种加速度只计入一次”",
+        "失配回退用本地 yaw_ff_inertia 乘本地估算 accel，而不是把前馈清 0",
+        "受 yaw_ff_enable（默认 1）与 yaw_ff_accel_enable（默认 1）门控"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_compensation.c",
+          "symbol": "YawComp / YawVisionComp",
+          "line": 154,
+          "endLine": 219
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_ff_af",
+      "label": "YawAngleFeedforward 航向相关负载谐波前馈",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "heading（gimbal_yaw.c:296 传入 yaw_imu_angle_deg 转 rad 的当前航向）、ref=yaw_speed_ref、online=gimbal_imu_online、参数 yaw_angle_ff_gain(0.3) 与拟合正余弦系数",
+      "process": "yaw_ff_enable 关、online=0、gain 不在 (0,1]、数值非有限或 |ref|<=0.05 rad/s 时输出 0；否则按 ref 正/负选两组拟合系数计算 sinθ, cosθ, sin2θ, cos2θ 线性组合乘 gain",
+      "produces": "yaw_angle_ff_torque（叠加到 yaw 力矩）",
+      "conditions": [
+        "低速 |ref|<=0.05 时关闭防抖动",
+        "正式与台架都启用，与视觉 FF 是否配对成功无关"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_compensation.c",
+          "symbol": "YawAngleFeedforward",
+          "line": 86,
+          "endLine": 101
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_ff_leso",
+      "label": "YawLesoUpdate 单轴速度扰动观测补偿",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "feedback_rate（yaw_imu_speed_filtered）、source=1、online=gimbal_imu_online、上一拍净输入 net_input（由 YawLesoRecord 记录 applied-feedforward）",
+      "process": "参数或在线检查不过则 YawLesoReset 返回 0（yaw_leso_enable 默认 1、b0=147、wo=60、gain 台架0.08/正式0.62、上限 yaw_leso_torque_max=0.5 N·m，yaw_compensation.c:25-27）；首拍或 source 变化以实测 speed 初始化观测器当拍输出 0；否则 SpeedLesoStep(dt=0.002) 预测+双极点校正估计扰动 disturbance，输出限幅 -gain*disturbance",
+      "produces": "YAW LESO 扰动补偿力矩（叠加到 torque，gimbal_yaw.c:299）与 yaw_leso_disturbance 观测量",
+      "conditions": [
+        "只有力矩未饱和（applied==torque）时才记录净输入 YawLesoRecord(applied, yaw_debug_ff)，饱和时下一拍前已 YawLesoReset（gimbal_yaw.c:313-314）",
+        "不依赖 0x317/0x319，在线且使能时常驻运行"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_compensation.c",
+          "symbol": "YawLesoUpdate / YawLesoRecord",
+          "line": 109,
+          "endLine": 143
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "board_s_ff_note",
+      "label": "0x317 / 0x319 配对与回退词典",
+      "sceneId": "s_ff",
+      "scenePath": [
+        "root",
+        "s_ff"
+      ],
+      "board": "跨板/系统",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "s_pitch_imu_upd",
+      "label": "[云台] PitchImuUpdate 在线门与反馈角",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "latest 样本、pitch_imu_sign / pitch_imu_zero_deg",
+      "process": "由 GimbalPitchControl 内调（2 ms）：计算 age_ms，pitch_imu_online = s.valid && age_ms < PITCH_IMU_TIMEOUT_MS(10 ms) 且 sign/zero 合法；在线时更新 pitch_imu_angle_deg（标定后 °）、pitch_imu_angle (rad)、pitch_imu_speed (rad/s)",
+      "produces": "pitch_imu_angle、pitch_imu_speed、pitch_imu_online、返回 ready",
+      "conditions": [
+        "PITCH_IMU_TIMEOUT_MS = 10 ms（pitch_imu.h:6），比云台→底盘 0x315 的 20 ms 超时更严",
+        "离线时不更新 pitch_imu_angle/pitch_imu_speed 的值，仅 online=0，外层 permitted 关闭"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/pitch_imu.c",
+          "symbol": "PitchImuUpdate",
+          "line": 42,
+          "endLine": 66
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_pitch_cmd_src",
+      "label": "[云台] Pitch 目标速率来源（遥控/本板鼠标）",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "rc_input 右横摇杆 rocker_r1、input->mouse.y、ready（遥控在线且未急停）、switch_right 挡位",
+      "process": "RemoteChassisSet 每 5 ms 写 gimbal_cmd_send.pitch：非鼠标/未就绪时先清 0（361 行），键鼠下摇杆?——键鼠右下模式写 GimbalMousePitch(input->mouse.y)（400 行），右中摇杆模式写 -GimbalStickRate(input->rc.rocker_r1)（409 行）；RobotCMDTask 末尾把 gimbal_cmd_send.pitch 快照到静态 pitch_rate（673 行），供 2 ms 环用 RobotCMDPitchRate() 读取。正式鼠标模式下不用该 rate，而用本板 RobotCMDPitchMouseStep",
+      "produces": "静态 pitch_rate (rad/s) 与 pitch_allowed（gimbal_mode==GIMBAL_FREE_MODE）",
+      "conditions": [
+        "gimbal_cmd_send.gimbal_mode = ready ? GIMBAL_FREE_MODE : GIMBAL_ZERO_FORCE（362 行）",
+        "RobotCMDPitchPermitted = pitch_allowed && RemoteControlIsOnline()（697-700 行）",
+        "Pitch 目标完全不通过 CAN1 发给底盘，也不接收底盘 CAN 指令"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RemoteChassisSet (pitch 分支) / RobotCMDPitchRate",
+          "line": 353,
+          "endLine": 410
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_pitch_mouse_formal",
+      "label": "[云台] RobotCMDPitchMouseStep 正式鼠标余量池",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "本板 formal_pitch_rem（RemoteChassisSet 在 380-394 行累加 mouse.y*0.0015 rad）、run（GimbalPitchControl 的 permitted）",
+      "process": "on = run && formal_mouse_on；off 时清 formal_pitch_rem=0 返回 0；on 时 rate=clamp(rem/0.012, ±3.0)，step=rate*dt（dt=0.002），rem-=step",
+      "produces": "本 2 ms 拍的 Pitch 目标角增量 step (rad) 与 *active",
+      "conditions": [
+        "参数：FORMAL_PITCH_MOUSE_MAX_RATE=3.0 rad/s、TAU_S=0.012、REM_MAX=0.3 rad、DIR=+1（gimbal robot_cmd.c:306-310）",
+        "仅 WHEELLEG_REMOTE_MODE==DBUS 且 !GIMBAL_BENCH 编译"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/cmd/robot_cmd.c",
+          "symbol": "RobotCMDPitchMouseStep",
+          "line": 329,
+          "endLine": 350
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_pitch_bench_src",
+      "label": "[云台] PitchTestUpdate 台架源选择",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "permitted（GimbalPitchControl 传入）、机械角 angle/速度 speed、IMU 反馈角 feedback_angle、本板 pitch_wave_enable/pitch_ramp_test/pitch_inertia_test、MouseBenchPitchStep 输出、本地视觉 SPProtocol 快照",
+      "process": "mode 优先级：!permitted→IDLE，否则 ramp > inertia > mouse_active(TEST_REMOTE) > 波形/角度；TEST_REMOTE 返回本板鼠标步长 test.value；TEST_ANGLE 且 wave==0 时先令 target=feedback_angle 再调 VisionPitchTarget(&target)（直接读本板串口视觉快照 SPProtocol，不读 0x317/0x319），失败保持 feedback_angle；波形模式 WaveNext 产生正弦/方波目标",
+      "produces": "AxisTestInput {mode, value, brake} 供 GimbalPitchControl 使用",
+      "conditions": [
+        "VisionPitchTarget 是云台板本地函数（vision_target_tx.c:101-108），不是 CAN 0x317 的接收者",
+        "鼠标 Pitch 来自本板 MouseBenchPitchStep（mouse_bench.c:128-154），不走 0x31B 跨板到云台（0x31B 是云台发给底盘控 Yaw 的）",
+        "无新鲜视觉目标时保持 feedback_angle 不撤力（注释 65 行）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/pitch_test.c",
+          "symbol": "PitchTestUpdate",
+          "line": 28,
+          "endLine": 82
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_pitch_brake",
+      "label": "[云台] PitchBrake 限位制动与 PitchReset 回退",
+      "sceneId": "s_pitch",
+      "scenePath": [
+        "root",
+        "d_upper",
+        "s_pitch"
+      ],
+      "board": "云台板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "当前力矩 torque、机械投影 angle、velocity、brake 请求、BRAKE_LOAD/BRAKE_J 参数（或 PitchReset 的 online/angle）",
+      "process": "PitchReset（144-169 行）在失能/离线/非有限力矩时执行：DMMotorStop、ref=0、目标角锚定当前 feedback（在线且有限时）或 0、双 PID 与补偿/滤波复位。PitchBrake（191-224 行）按停止距离 s_stop=v²/(2*a_brake)+v*delay 计算预警/刹车窗口，进入窗口时以 -sign(velocity)*pitch_brake_torque(0.8 N·m) 反向制动（低速停住时给 0）",
+      "produces": "保护后的力矩 torque 或零力矩停使能状态",
+      "conditions": [
+        "GimbalPitchControl 在 PitchBrake 后还按原始编码器上下限 raw_lower/raw_upper 把朝限位方向的力矩直接归零（485-488 行）",
+        "PitchBrake 制动模型独立于前馈补偿，避免清前馈后永久撤力（185 行注释）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/gimbal/gimbal_pitch.c",
+          "symbol": "PitchBrake / PitchReset",
+          "line": 144,
+          "endLine": 224
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_ins",
+      "label": "StartINSTASK 底盘本地 BMI088 姿态环 (1 kHz)",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "BMI088 SPI1（hspi1，ins_task.c:89）传感器数据",
+      "process": "先 INS_Init()（校准初始化与初始 Roll 偏置 -4.5°），循环 INS_Task()（Quaternion EKF 姿态解算），RECOVERY_BENCH 下记录 rec_imu_tick，非 RECOVERY_BENCH 调 VisionSend()，osDelay(1)",
+      "produces": "chassis_IMU_data（与 INS_Init 返回指针同源的 INS 结构体姿态、陀螺、加速度数据）供 ChassisTask/LQR/Recovery 读取",
+      "conditions": [
+        "osDelay(1) → 标称 1 kHz，代码检测执行耗时 >1 ms 打 LOGERROR",
+        "这是底盘自身 INS，与云台发来 0x315 的 yaw_imu_angle 完全分开"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartINSTASK",
+          "line": 113,
+          "endLine": 137
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_yaw",
+      "label": "StartYawTask Yaw 与 0x315 解算任务 (500 Hz)",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "FreeRTOS 周期唤醒（vTaskDelayUntil(&wake, pdMS_TO_TICKS(2))）",
+      "process": "循环内：#if GIMBAL_BENCH 调 DebugModeTask()（内部依次 ChassisCommandReceive、GimbalImuRxUpdate、GimbalYawControl、YawAlignmentUpdate，debug_mode.c:31-39）；#else（正式）调 GimbalImuRxUpdate() 后调 GimbalYawControl()；随后 vTaskDelayUntil 2 ms",
+      "produces": "以 2 ms (500 Hz) 固定节拍驱动底盘上的 Yaw 电机控制与 IMU 更新",
+      "conditions": [
+        "正式与 GIMBAL_BENCH 都创建 yawtask（robot_task.h:106-109），优先级 AboveNormal、栈 512",
+        "用 vTaskDelayUntil 绝对时间节拍而非 osDelay 相对延时"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartYawTask",
+          "line": 31,
+          "endLine": 45
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_chassis",
+      "label": "StartCHASSISTASK 底盘平衡任务 (1 kHz)",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "FreeRTOS 1 ms 节拍（osDelay(1)，第 212 行）",
+      "process": "WHEELLEG_DEBUG_MODE 下调 DebugModeTask()（205 行；BENCH_TARGET=Chassis 时即 FrictionTestUpdate(osKernelSysTick())，见 debug_mode.c:58-61；RECOVERY_BENCH 时即 RecoveryTestUpdate，见 debug_mode.c:8）；正式（WHEELLEG_DEBUG_MODE=0）调 ChassisTask()（207 行）。执行超 1 ms 打日志",
+      "produces": "1 kHz 调用 ChassisTask（或对应底盘台架 Update）",
+      "conditions": [
+        "创建条件 !GIMBAL_BENCH && (ONE_BOARD || CHASSIS_BOARD)（robot_task.h:90），故 GIMBAL_BENCH 不创建",
+        "正式栈 1024、调试构建栈 2048（92-96 行注释说明台架姿态观测额外栈）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartCHASSISTASK",
+          "line": 196,
+          "endLine": 214
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_robot",
+      "label": "StartROBOTTASK 核心任务 (200 Hz，底盘为空转)",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "5 ms 周期唤醒（osDelay(5)）",
+      "process": "每拍调 RobotTask()（robot.c:63-82）：CHASSIS_BOARD 下 RobotCMDTask 因 #if ONE_BOARD || GIMBAL_BOARD 不编译、ChassisTask 已移走、GimbalTask/ShootTask 被注释，故函数体实际什么都不执行，仅测耗时与延时",
+      "produces": "形式上维持 200 Hz 循环，但在 CHASSIS_BOARD 正式固件无控制消费者（保留开销极小）",
+      "conditions": [
+        "创建条件 !WHEELLEG_DEBUG_MODE（robot_task.h:82）",
+        "不要在地图上把 0x312 接收画在 RobotTask 下：底盘 RobotTask 不调 ChassisCommandReceive，0x312 由 StartCHASSISTASK 里的 ChassisTask 消费"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartROBOTTASK",
+          "line": 174,
+          "endLine": 189
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_motor",
+      "label": "StartMOTORTASK 轮电机任务 (1 kHz)",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "ChassisMotorOutput 写入的 DJIMotor / PowerControl 参考",
+      "process": "循环调 MotorControlTask()（motor_task.c:11-22：DJIMotorControl() + PowerControl()）发送 CAN2 轮电机控制帧；osDelay(1)（151 行）",
+      "produces": "左右 M3508 轮电机 CAN2 电流指令（1 kHz）",
+      "conditions": [
+        "创建条件 !GIMBAL_BENCH（robot_task.h:74）",
+        "只管 DJI 轮电机；DM 关节和 Yaw 电机走各自 DMMotorTask (2ms) 不在此函数里"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartMOTORTASK",
+          "line": 139,
+          "endLine": 153
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_daemon",
+      "label": "StartDAEMONTASK 离线守护倒计时 (100 Hz)",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "10 ms 唤醒；各模块注册的 daemon temp_count（0x312 reload_count=10，DM 电机 motor_daemon reload_count=10，见 dmmotor.c:108）",
+      "process": "每拍调 DaemonTask()（daemon.c:37-52）遍历所有守护实例：temp_count>0 则减 1；为 0 且存在 callback 则调用离线回调（如 CANCommLostCallback 重置接收状态、电机离线回调）；再跑 BuzzerTask()，osDelay(10)（170 行）",
+      "produces": "temp_count 递减驱动 CANCommIsOnline / DaemonIsOnline 超时变 0，以及离线回调执行",
+      "conditions": [
+        "固定 10 ms 节拍（100 Hz），所以 daemon_count=10 对应约 100 ms 离线窗口",
+        "daemon 回调本身只复位状态/日志，不直接写电机力矩；力矩撤除由消费循环的 online 门控完成"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/robot_task.h",
+          "symbol": "StartDAEMONTASK",
+          "line": 155,
+          "endLine": 172
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_g_cmd",
+      "label": "云台 StartROBOTTASK（RobotCMD 5 ms）",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "osDelay(5) 相对延时（含执行时间）。",
+      "process": "每拍调 RobotTask → RobotCMDTask（生成并发送 0x312，发布本板 Pitch 快照）。",
+      "produces": "0x312 发送节拍与本板 Pitch 指令快照更新。",
+      "conditions": [
+        "创建条件 !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH || RECOVERY_BENCH：三种云台构建都创建。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "StartROBOTTASK 定义与周期",
+          "line": 215,
+          "endLine": 230
+        },
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "云台 robottask 创建条件",
+          "line": 89,
+          "endLine": 92
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_g_ins",
+      "label": "云台 StartINSTASK（1 kHz：IMU/0x315/视觉）",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "vTaskDelayUntil(1 ms)；BMI088 与 USB。",
+      "process": "跑 INS_Task 与 PitchImuPublish；每 ≥2 ms 门控 GimbalImuTxSend（0x315）；formal 调 VisionSend（USB），bench 调 ImuYawZeroRxStep 与 VisionTargetUpdate（0x317/0x319）。",
+      "produces": "云台姿态与 CAN1 0x315/317/319 的发送调度。",
+      "conditions": [
+        "创建条件 !WHEELLEG_DEBUG_MODE || GIMBAL_BENCH（recovery_bench 不创建）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "StartINSTASK 循环体",
+          "line": 123,
+          "endLine": 178
+        },
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "云台 instask 创建条件",
+          "line": 75,
+          "endLine": 78
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_tasks_g_pitch",
+      "label": "云台 StartPitchTask（2 ms / 500 Hz）",
+      "sceneId": "s_tasks",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_tasks"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "vTaskDelayUntil(2 ms)。",
+      "process": "formal 直接调 GimbalPitchControl()；bench-gimbal 调 DebugModeTask() → GimbalPitchControl()。",
+      "produces": "本板 CAN2 Pitch DM4310 力控环。",
+      "conditions": [
+        "创建条件 GIMBAL_BOARD && !RECOVERY_BENCH（formal 与 bench-gimbal 都有）。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "StartPitchTask",
+          "line": 39,
+          "endLine": 52
+        },
+        {
+          "path": "gimbal/application/robot_task.h",
+          "symbol": "云台 pitchtask 创建条件",
+          "line": 113,
+          "endLine": 117
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_recovery_ovr",
+      "label": "ChassisApplyRecoveryOverride PD/斜坡力矩覆盖",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "l_theta_body/r_theta_body、prone_rec_state、prot_armed、rec_pd_kp(50)/kd(2)/tp_max(30)、FLIP 的 prot_kp_theta(30)/kd(2)/tp_max(18)、cur_l/r 或 ten_targets.l/r_theta_target、rec2_ramp",
+      "process": "非覆盖阶段（非 armed FLIP、非 RAMP、非 QUICK、非 1~3 态）直接返回保留 LQR 结果；否则用机体系摆角误差 WrapPi 与角速度反馈跑 PD（PIDCalculateWithRate）得左右摆矩；非 RAMP 阶段 l/r_Tp 直接替换为 PD 输出且 l/r_Tw=0（轮矩置零）；RAMP 阶段按 rec2_ramp 做 PD*(1-r) + LQR*r 混合并把 Tw 乘 r",
+      "produces": "覆盖后的 four_control_datas.l_Tp, r_Tp, l_Tw, r_Tw",
+      "conditions": [
+        "PD 阶段轮力矩被清 0，底盘靠腿摆支撑不靠前轮驱动",
+        "PRS_LQR_RAMP 按 rec2_ramp(0→1，0.4 s) 平滑交接防失去撑重"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisApplyRecoveryOverride",
+          "line": 752,
+          "endLine": 793
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_recovery_gate",
+      "label": "输出闸 out_gate、气弹簧扣除与 VMC/执行",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "prone_rec_state、prot_armed、Tleg 候选值、four_control_datas、plan_l/r",
+      "process": "计算 out_gate = (prone_rec_state==PRS_DETECT || (prone_rec_state==PRS_FLIP && !prot_armed))；GasSpring_Command 扣除弹簧力；out_gate=1 时把 Tp、Tw、Tleg 全部清 0；随后 VMC_Calc/l_VMC_Calc 与 ChassisMotorOutput 下发（ChassisMotorOutput 在 out_gate 时关节参考速度清零且 MotorTorqueWithFriction blocked 使摩擦前馈也不输出）",
+      "produces": "输出到 4 个 DM 关节与 2 个轮电机的力矩参考（out_gate 时全 0）",
+      "conditions": [
+        "S0 未判完位形前绝不出力（1574-1577 行注释）",
+        "S7 未武装等确认期全零脱力无害等待，前馈也一并归零（1578-1580 行注释）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisTask (out_gate 与最终输出段)",
+          "line": 1581,
+          "endLine": 1604
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_recovery_park",
+      "label": "ChassisPark_Update 可控收腿与停放状态",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "ChassisParkInput_s（command=park_command、now_ms、当前左右腿长、can_balance、wheels_air、feedback_ready）与 chassis_park_state",
+      "process": "STOPPED/RELEASING 或 IDLE 且非 REQUEST 时不动；!feedback_ready 或腿长无效(<=0.05 m) → ChassisPark_Stop(FEEDBACK) 转 STOPPED；!can_balance（非 PRS_DONE/lift_top/正立阈值内等）→ 视状态 STOPPED(BALANCE_LOST/BYPASS)；收到 RUN 取消停放 → ChassisPark_Resume 回 IDLE；IDLE 收到 REQUEST → 目标 REC_HEIGHT(0.106 m)、速率 rec_lift_rate、进入 RETRACTING；超 3000 ms（CHASSIS_PARK_TIMEOUT_MS）→ STOPPED(TIMEOUT)；腿长进低区（≤REC_HEIGHT+0.01 m）且轮卸载或参考到达 → RELEASING；否则按固定斜率缩短 length_ref",
+      "produces": "chassis_park_state、chassis_park_result，输出 park_ref.length[2] 与 step[2] 供 ChassisTask 写腿长目标（chassis.c:1323-1381）",
+      "conditions": [
+        "CHASSIS_PARK_TIMEOUT_MS = 3000 ms（chassis_park.h:7，仅平衡降腿阶段）",
+        "RELEASING 阶段由 ChassisGroundOutput(PARK_RELEASE) 导轮支撑伸腿且轮零力（chassis.c:1345-1349）",
+        "CHASSIS_PARK_STOPPED 在 ChassisTask 1350-1353 行触发 ChassisZeroForceEdge(1) 六电机撤力"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis_park.c",
+          "symbol": "ChassisPark_Update",
+          "line": 30,
+          "endLine": 102
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_recovery_ground",
+      "label": "ChassisGroundOutput 地面收腿/缓释轨迹执行",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "phase（PARK_RELEASE/RETRACT 等）、start 标志、腿长变化率 vl/vr、ChassisParkFeedbackReady()、rec_state",
+      "process": "强制两轮 DJIMotorSetRef=0 并清轮调试项；反馈就绪时调 GroundMotion（chassis_ground.c:58-87）推进行程规划 RecoveryPath 并用 GroundJointCommands 算四关节指令；若返回 result<=0：ChassisPark_Stop(FEEDBACK 或 REACHED)、rec_state=FAULT 或 PARKED、ChassisZeroForceEdge(1,0) 撤力返回；正常则写四关节力矩指令",
+      "produces": "四关节 DM 力矩参考（绕开 LQR/VMC），两轮恒零力",
+      "conditions": [
+        "地面收腿 rec_ground_rise 在 PRS_PUSH 时走此路径直接 return（chassis.c:1163-1171）",
+        "反馈未就绪（result 路径）直接零力停机"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisGroundOutput",
+          "line": 881,
+          "endLine": 910
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_recovery_zero",
+      "label": "链路断开直接停机路径（正式与收腿台架）",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": false
+      },
+      "receives": "0x312 离线回退 park_command=CHASSIS_PARK_LINK_LOST（或 hard_stop=CHASSIS_ZERO_FORCE）、was_retracting",
+      "process": "LINK_LOST 直接 ChassisPark_Stop(CHASSIS_PARK_RESULT_LINK_LOST) → chassis_park_state=STOPPED → ChassisZeroForceEdge(hard_stop||STOPPED)=1 停六电机并置 ref=0。补充：若处于专用收腿台架 RECOVERY_BENCH（recovery_path.c:152 与 recovery_test.c:154），sw 非上/下拨（断联 age>=100 ms 使 sw=0）判 LINK_LOST_REC 故障，RecoveryTestUpdate 立即调 Stop() 停四个关节电机并清零参考，同样直接停机",
+      "produces": "立即停机/六电机（或收腿台架四关节）零力矩，不收腿、不保持驱动力",
+      "conditions": [
+        "正式断联不完成剩余收腿动作，直接 STOPPED 零力（chassis.c:970-971,997-1090）",
+        "恢复需新指令 park_command=CHASSIS_PARK_RUN 且 ChassisParkFeedbackReady 才 ChassisPark_Resume + Recovery_RestartDetect 回 S0（chassis.c:981-995）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/chassis.c",
+          "symbol": "ChassisTask (LINK_LOST 零力处理段)",
+          "line": 966,
+          "endLine": 998
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "board_s_recovery_note",
+      "label": "S0–S7 速查与断联原则",
+      "sceneId": "s_recovery",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_recovery"
+      ],
+      "board": "底盘板",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "s_modes_dbg_task",
+      "label": "DebugModeTask (GIMBAL_BENCH 分支周期链)",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "由 StartYawTask 每 2 ms 调用（robot_task.h:38），接收 CAN ISR 更新的静态缓冲",
+      "process": "依次执行：ChassisCommandReceive(&cmd)（34 行）→ GimbalImuRxUpdate()（35 行）→ GimbalYawControl()（36 行，内部再跑 YawHomeStep、YawTestUpdate、双环 PID 与补偿）→ YawAlignmentUpdate(VisionBenchEnabled() || MouseYawLinkActive(), ...)（37-38 行）",
+      "produces": "驱动 GIMBAL_BENCH 下整个底盘侧 Yaw 500 Hz 控制环与零点绘图对齐",
+      "conditions": [
+        "此任务替代了正式 StartCHASSISTASK 的位置：GIMBAL_BENCH 下底盘不跑 ChassisTask，故 0x312 的 vx/模式不驱动底盘轮腿",
+        "另外编译分支：RECOVERY_BENCH 时 DebugModeTask 为 RecoveryTestUpdate（debug_mode.c:8，在 StartCHASSISTASK 里 1 kHz 运行）；BENCH_TARGET=Chassis 时为 FrictionTestUpdate（60 行，1 kHz）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/debug_mode.c",
+          "symbol": "DebugModeTask",
+          "line": 31,
+          "endLine": 39
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_modes_vgate",
+      "label": "VisionBenchEnabled 跨板 bench_enable 门",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "vision_yaw_rx.enable（0x317 byte7 == 1，源为云台 bench_enable==1，云台 bench_enable 默认 0，vision_target_tx.c:19）与 vision_yaw_rx.tick（0x317 最近有效帧时间）",
+      "process": "临界区快照 vision_yaw_rx，返回 s.enable && (HAL_GetTick() - s.tick < 80 ms)（80 ms 无有效 0x317 自动撤销）",
+      "produces": "uint8_t 同步使能许可，供 GimbalYawControl:114 (cmd_ok) 与 DebugModeTask:37 (running) 使用",
+      "conditions": [
+        "只看 tick 不看 target_valid(s.valid)：视觉无目标(mode=0)但只要 0x317 心跳还在且 byte7=1，VisionBenchEnabled 仍为 1",
+        "云台侧 bench_enable 变量本身只在本板编译于 GIMBAL_BENCH 的 vision_target_tx.c 定义"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/vision_target_rx.c",
+          "symbol": "VisionBenchEnabled",
+          "line": 75,
+          "endLine": 82
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_modes_mgate",
+      "label": "MouseYawLinkActive 鼠标跨板免 EP 门",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "rx_frame.received、rx_frame.valid（0x31B byte6 有效位）、rx_frame.tick（最近合法 0x31B 时间）",
+      "process": "临界区计算 received && valid && (HAL_GetTick() - tick < MOUSE_YAW_TIMEOUT_MS=30 ms) 返回",
+      "produces": "uint8_t 鼠标链路激活标志",
+      "conditions": [
+        "30 ms 超时（MOUSE_YAW_TIMEOUT_MS=10 行）",
+        "由 0x31B 有效位直接许可，无需 EP bench_enable（gimbal_yaw.c:109 注释）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/mouse_yaw_rx.c",
+          "symbol": "MouseYawLinkActive",
+          "line": 52,
+          "endLine": 60
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_modes_gate_or",
+      "label": "台架总使能合成 cmd_ok 与 permitted",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "located（编码器定位有效）、VisionBenchEnabled()||MouseYawLinkActive()（cmd_ok）、yaw_speed_max/yaw_torque_max 正且有限、home_ctrl 结果、YawTestUpdate 的 mode、gimbal_imu_online",
+      "process": "初始 permitted = located && cmd_ok && 速度/力矩上限参数合法（129-131 行）；随后台架跑 YawHomeStep 和 YawTestUpdate（145 行传 home NORMAL 时的 permitted），最后汇总：permitted = home_drive || (home_hold ? 0 : (permitted && test.mode != TEST_IDLE && gimbal_imu_online))（157 行）",
+      "produces": "最终 permitted 决定是否进 Yaw 双环出力还是 YawReset 撤力",
+      "conditions": [
+        "home_drive（回正转动 S_TURN 阶段）可在未按 EP bench_enable 时直接许可出力",
+        "home_hold（S_ALIGN 偏置装载与 S_FAULT 故障）强制 permitted=0 撤力",
+        "鼠标链路与视觉链是 OR 关系，任一在线即可给基础 cmd_ok"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/gimbal/gimbal_yaw.c",
+          "symbol": "GimbalYawControl (permitted 合成段)",
+          "line": 129,
+          "endLine": 158
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_modes_cmake_flags",
+      "label": "CMake 宏矩阵与条件源文件注入",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": "构建参数 WHEELLEG_DEBUG_MODE（默认 OFF）、BENCH_TARGET（Gimbal / Chassis / Recovery）、WHEELLEG_REMOTE_MODE（默认 DBUS=2）。",
+      "process": "非调试：不传 -D，robot_def.h 兜底 WHEELLEG_DEBUG_MODE=0；调试 Gimbal：注入 WHEELLEG_DEBUG_MODE=1、WHEELLEG_BENCH_TARGET=2 → GIMBAL_BENCH 表达式宏为真，并链接 debug_mode/mouse_bench/vision_target 等源。Recovery：注入 RECOVERY_BENCH=1 和 WHEELLEG_BENCH_TARGET=3（不链接 gimbal_imu_tx 等）。",
+      "produces": "预处理宏集合与 ELF 中包含的模块符号集合（CMake target 名统一叫 basic_framework）。",
+      "conditions": [
+        "bench-gimbal 是构建目录/脚本预设名，不是 CMake target 名；产物均叫 basic_framework.elf/.bin。",
+        "project.ps1 的 -BenchTarget 校验集仅 Gimbal,Chassis（不含 Recovery），Recovery 需直接 cmake -DBENCH_TARGET=Recovery。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/CMakeLists.txt",
+          "symbol": "WHEELLEG_DEBUG_MODE option 与宏",
+          "line": 21,
+          "endLine": 24
+        },
+        {
+          "path": "gimbal/CMakeLists.txt",
+          "symbol": "BENCH_TARGET 缓存项与宏/源注入",
+          "line": 116,
+          "endLine": 141
+        },
+        {
+          "path": "chassis/CMakeLists.txt",
+          "symbol": "底盘 BENCH_TARGET 分支",
+          "line": 117,
+          "endLine": 150
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_modes_g_dbg_init",
+      "label": "云台 DebugModeInit（bench-gimbal 全套收发注册）",
+      "sceneId": "s_modes",
+      "scenePath": [
+        "root",
+        "docs",
+        "s_modes"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "上电进入 WHEELLEG_DEBUG_MODE=1 且非 RECOVERY_BENCH。",
+      "process": "依次调 RobotCMDInit、GimbalPitchInit、GimbalImuTxInit、VisionTargetTxInit、MouseBenchInit、ImuYawZeroRxInit。",
+      "produces": "云台建立 0x312/0x315/0x317/0x319/0x31B 发送实例与 0x31D/0x311 接收实例。",
+      "conditions": [
+        "RECOVERY_BENCH 走 RobotInit 第一分支只 RobotCMDInit，不进本函数。"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/debug_mode.c",
+          "symbol": "DebugModeInit（云台）",
+          "line": 10,
+          "endLine": 18
+        },
+        {
+          "path": "gimbal/application/robot.c",
+          "symbol": "RobotInit 云台 #elif WHEELLEG_DEBUG_MODE 分支",
+          "line": 35,
+          "endLine": 36
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_aux_mrx",
+      "label": "ReceiveMouseYaw 解析 0x31B 累计角",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "CAN1 StdId=0x31B 裸帧 ISR（云台 MouseBenchUpdate 每 5 ms 发来）",
+      "process": "DLC==8 校验，读 bytes0..3 float acc 并检查有限且 |acc|<=100 rad；临界区写 rx_frame.acc、tick、valid=(p[6]!=0)、received=1。不读 bytes4..5 的序号和 byte7",
+      "produces": "rx_frame（acc/tick/valid/received）",
+      "conditions": [
+        "不去重序号：因为存的是累计目标角，重发同一 acc 时差分为 0，天然不重复入账",
+        "字节 4..5 线上有序号但底盘回调未解析"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/mouse_yaw_rx.c",
+          "symbol": "ReceiveMouseYaw",
+          "line": 28,
+          "endLine": 43
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_aux_mstep",
+      "label": "MouseYawRxStep 台架鼠标余量池与限速",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "rx_frame 快照、run（传入 permitted）、dt=0.002、EP 参数 mouse_yaw_max_rate(默认6.0 rad/s)/mouse_yaw_tau_s(默认0.012s)/mouse_yaw_rem_max(默认1.0 rad)",
+      "process": "计算 on = run && received && valid && (now-tick < 30 ms)，设 *active=on；off 时清余账、对齐基准；on 时按 prev_on 差分出本段累计角增量 delta 加入余量池 mouse_yaw_rem_angle 并夹 ±rem_max，rate=clamp(rem/tau, ±max_rate)，step=rate*dt，扣除已走步长",
+      "produces": "返回本拍目标角增量 step，输出 *active",
+      "conditions": [
+        "与正式 ChassisYawMouseStep 同构但超时是 30 ms 且参数可 EP 在线改（正式参数为宏常量、超时 50 ms、走 0x312）",
+        "鼠标参数默认上限 6 rad/s 低于 Yaw 环 yaw_speed_max=8 rad/s（mouse_yaw_rx.h:6 注释）"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/mouse_yaw_rx.c",
+          "symbol": "MouseYawRxStep",
+          "line": 62,
+          "endLine": 107
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_aux_ytest",
+      "label": "YawTestUpdate 台架目标源优先级仲裁",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "permitted（GimbalYawControl 在 home NORMAL 时传入，否则传 0）、当前角度角速度、feedback(IMU 航向)、mouse_step/mouse_active、ramp/inertia/wave EP 开关、VisionYawTarget",
+      "process": "先用 MouseYawRxStep 更新余量池；模式优先级：!permitted→TEST_IDLE，否则 ramp(TEST_RAMP) > inertia(TEST_INERTIA) > mouse_active(TEST_REMOTE) > (wave?速度或角度波形:TEST_ANGLE)（53-55 行）；模式/波形参数变化时重置波形状态与辨识器，IDLE 返回零 AxisTestInput；RAMP/INERTIA 走 YawIdentify 辨识；TEST_REMOTE 返回 {TEST_REMOTE, mouse_step, 0}；无 wave 时调 VisionYawTarget 并返回其 angle（无目标时默认 feedback 保持）",
+      "produces": "AxisTestInput（mode 与 value，TEST_REMOTE 时 value 是 2 ms 目标角增量 rad，其余角度模式是绝对目标角 rad）及 vision 结构",
+      "conditions": [
+        "默认 yaw_wave_enable=0、yaw_ramp_test=0、yaw_inertia_test=0（yaw_test.c:9,27,28），故正常鼠标台架在鼠标激活时走 TEST_REMOTE",
+        "源优先级：回正状态机（外部门控，非 NORMAL 时 permitted=0 清余账） > ramp/inertia 辨识 > 鼠标 > 波形 > 视觉/保持"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_test.c",
+          "symbol": "YawTestUpdate",
+          "line": 38,
+          "endLine": 96
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_aux_home",
+      "label": "YawHomeStep 台架回正状态机（GimbalYaw 内调用）",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "feedback_ok、feedback(IMU 连续航向 rad)、rel_enc_rad(yaw_relative_angle)、speed_rad_s、bench_enable_on(cmd_ok)、home_key_edge、target_rad 指针",
+      "process": "dt_ms 夹 1..10；消费 EP yaw_home_trigger 得 req=home_key_edge||ep_req；手动 req 在 DONE/FAULT/IDLE 且 feedback_ok 且 (!need_enable || bench_enable_on) 时直接 EnterTurning（跳 S_ALIGN）；状态机 S_IDLE(100ms 稳定→StartAlign 发 0x31D 并 HOLD_OFF；若 auto_enable=0 直接 DONE/NORMAL)、S_ALIGN(5ms 周期发 active=1 再发 80ms active=0，超时 5000ms 或掉反馈→FAULT；结束→EnterTurning)、S_TURN(按 speed 斜坡推进 target_angle 到 ramp_dest=feedback-wrap_pi(rel_enc_rad)；到位判据 tol=0.01 rad、still=0.05 rad/s、目标差<0.02 持续 settle 200ms→S_DONE/NORMAL；超时/反向增大 0.25 rad→FAULT/HOLD_OFF)、S_FAULT(HOLD_OFF)、S_DONE(NORMAL)",
+      "produces": "YawHomeCtrl_e 返回值（NORMAL/DRIVE/HOLD_OFF）与 *target_rad（回正目标角）",
+      "conditions": [
+        "返回 HOLD_OFF 时 GimbalYawControl 调 YawReset 撤力并把目标锚当前反馈；返回 DRIVE 时绕过 cmd_ok 许可出力驱动 target_rad（gimbal_yaw.c:142-157）",
+        "后续手动重触发不重新装载 IMU 零点（不进 S_ALIGN）",
+        "物理回正键 CHASSIS_HOME_KEY_MASK=0，当前靠 EP yaw_home_trigger 或首次上电自动流程"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_home.c",
+          "symbol": "YawHomeStep",
+          "line": 110,
+          "endLine": 220
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_aux_htx",
+      "label": "SendAlignFrame 组包发送 0x31D 上行零点目标",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "target_deg（yaw_relative_angle 相对机头角转 °）与 active 标志（1 装载期 / 0 settle 期），全局 tx_seq",
+      "process": "写 8 字节 tx_buff：0..3 float target_deg，4..5 uint16 tx_seq++，6 active，7 0；taskENTER_CRITICAL 内检查 CAN1 有空闲邮箱则 CANTransmit(zero_can, 0.f) 立即发一帧，无邮箱则放弃本次发送",
+      "produces": "CAN1 StdId=0x31D 裸 8 字节帧发往云台板",
+      "conditions": [
+        "自身每 5 ms 被 S_ALIGN 限频调用一次（另加 StartAlign 进入当拍立即一帧），窗口总长 align_send_ms(200..1200 ms) + 80 ms settle",
+        "邮箱满即静默丢弃该次（无重发队列），靠 5 ms 重发周期补覆盖"
+      ],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/debug_mode/yaw_home.c",
+          "symbol": "SendAlignFrame",
+          "line": 50,
+          "endLine": 65
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "s_aux_zrx_peer",
+      "label": "[云台] ReceiveImuZero 接收 0x31D 并装载 IMU 零点",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": false,
+        "bench": true
+      },
+      "receives": "ReceiveImuZero（ISR，收 0x31D 写 cmd_rx）；ImuYawZeroRxStep（云台 StartINSTASK 每 1 ms 在 INS_Task 前调用，robot_task.h:140）",
+      "process": "回调解析 target(0..3,float,°)、seq(4..5)、active(6) 与 tick；Step 检查 fresh=seen && active && age<50 ms：不 fresh 则 tracking=0 冻结当前偏置；fresh 时按 imu_zero_track_deg_per_s(默认 500 °/s) 平滑追踪 target 并重算 ins_yaw_offset_deg = QEKF_INS.YawTotalAngle - imu_zero_smooth_deg",
+      "produces": "更新云台板全局 ins_yaw_offset_deg → 下一行 INS_Task 修正 INS.Yaw → 经 0x315 发回底盘改变 yaw_imu_angle 零点",
+      "conditions": [
+        "行号范围覆盖同一文件内回调 35-52 与周期函数 61-94（中间为 Init 与工具函数）",
+        "50 ms 超时后保持偏置而非清零，云台自由积分连续"
+      ],
+      "sourceRefs": [
+        {
+          "path": "gimbal/application/debug_mode/imu_yaw_zero_rx.c",
+          "symbol": "ReceiveImuZero / ImuYawZeroRxStep",
+          "line": 35,
+          "endLine": 94
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "board_s_aux_note",
+      "label": "s_aux 两条独立通路辨析",
+      "sceneId": "s_aux",
+      "scenePath": [
+        "root",
+        "s_aux"
+      ],
+      "board": "跨板/系统",
+      "kind": "annotation",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "说明板文本",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "docs_nav",
+      "label": "任务与协议资料",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "interface",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "upper",
+      "label": "云台板",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "subsystem",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "lower",
+      "label": "底盘板",
+      "sceneId": "root",
+      "scenePath": [
+        "root"
+      ],
+      "board": "跨板/系统",
+      "kind": "subsystem",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "d_upper_out",
+      "label": "返回上层",
+      "sceneId": "d_upper",
+      "scenePath": [
+        "root",
+        "d_upper"
+      ],
+      "board": "云台板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "d_lower_in",
+      "label": "上层输入",
+      "sceneId": "d_lower",
+      "scenePath": [
+        "root",
+        "d_lower"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "d_lower_out",
+      "label": "返回上层",
+      "sceneId": "d_lower",
+      "scenePath": [
+        "root",
+        "d_lower"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "d_upper_in",
+      "label": "上层输入",
+      "sceneId": "d_upper",
+      "scenePath": [
+        "root",
+        "d_upper"
+      ],
+      "board": "云台板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "gain",
+      "label": "腿长增益调度",
+      "sceneId": "feedback",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 232,
+          "endLine": 245
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "error10",
+      "label": "十维状态误差",
+      "sceneId": "feedback",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 246,
+          "endLine": 261
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "matrix",
+      "label": "矩阵运算",
+      "sceneId": "feedback",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 263,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "leso",
+      "label": "LESO 与力矩写回",
+      "sceneId": "feedback",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 302,
+          "endLine": 375
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "feedback_in",
+      "label": "上层输入",
+      "sceneId": "feedback",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "feedback_out",
+      "label": "返回上层",
+      "sceneId": "feedback",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "mask",
+      "label": "支撑与悬空分支",
+      "sceneId": "multiply",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 263,
+          "endLine": 290
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "scale",
+      "label": "列权重 scale",
+      "sceneId": "multiply",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 297
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "mac_unit",
+      "label": "逐列乘加",
+      "sceneId": "multiply",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "matrix_lab",
+      "label": "4 × 10 增益矩阵 K · 逐列乘加",
+      "sceneId": "multiply",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply"
+      ],
+      "board": "底盘板",
+      "kind": "matrix",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "multiply_in",
+      "label": "上层输入",
+      "sceneId": "multiply",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "multiply_out",
+      "label": "返回上层",
+      "sceneId": "multiply",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "mac_in",
+      "label": "上层输入",
+      "sceneId": "mac",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply",
+        "mac"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-input",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "mac_out",
+      "label": "返回上层",
+      "sceneId": "mac",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply",
+        "mac"
+      ],
+      "board": "底盘板",
+      "kind": "boundary-output",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "派生视图（LQR行段已核）",
+      "hardwareVerified": false,
+      "gaps": [
+        "未绑定独立源码引用，需结合父模块或说明板核对"
+      ]
+    },
+    {
+      "id": "mac_row0",
+      "label": "l_Tw [0] 左轮模型力矩",
+      "sceneId": "mac",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply",
+        "mac"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "mac_row1",
+      "label": "r_Tw [1] 右轮模型力矩",
+      "sceneId": "mac",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply",
+        "mac"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "mac_row2",
+      "label": "l_Tp [2] 左髋模型力矩",
+      "sceneId": "mac",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply",
+        "mac"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    },
+    {
+      "id": "mac_row3",
+      "label": "r_Tp [3] 右髋模型力矩",
+      "sceneId": "mac",
+      "scenePath": [
+        "root",
+        "d_lower",
+        "s_drive",
+        "feedback",
+        "multiply",
+        "mac"
+      ],
+      "board": "底盘板",
+      "kind": "algorithm",
+      "buildAvailability": {
+        "formal": true,
+        "bench": true
+      },
+      "receives": null,
+      "process": null,
+      "produces": null,
+      "conditions": [],
+      "sourceRefs": [
+        {
+          "path": "chassis/application/chassis/LQR.c",
+          "symbol": "LQR_calc",
+          "line": 291,
+          "endLine": 300
+        }
+      ],
+      "hasEmbeddedSource": true,
+      "verificationStatus": "源码静态引用已嵌入并核范围（非本轮硬件实测）",
+      "hardwareVerified": false,
+      "gaps": [
+        "实车周期、抖动与运行时分支覆盖未在本轮实测"
+      ]
+    }
+  ],
+  "channels": [
+    {
+      "id": "312",
+      "label": "操控意图",
+      "direction": "down",
+      "builds": {
+        "formal": true,
+        "bench": true
+      },
+      "tx": {
+        "symbol": "RobotCMDTask → CANCommSend",
+        "path": "gimbal/application/cmd/robot_cmd.c",
+        "line": 684,
+        "endLine": 691
+      },
+      "rx": {
+        "symbol": "ChassisCommandReceive",
+        "path": "chassis/application/chassis/chassis_command.c",
+        "line": 103,
+        "endLine": 176
+      },
+      "fields": [
+        {
+          "name": "vx",
+          "offset": 0,
+          "bytes": 4,
+          "unit": "m/s",
+          "wire": "float32 LE @0..3",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "vy",
+          "offset": 4,
+          "bytes": 4,
+          "unit": "m/s",
+          "wire": "float32 LE @4..7",
+          "consumers": [],
+          "benchConsumers": []
+        },
+        {
+          "name": "wz",
+          "offset": 8,
+          "bytes": 4,
+          "unit": "rad/s",
+          "wire": "float32 LE @8..11",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "offset_angle",
+          "offset": 12,
+          "bytes": 4,
+          "unit": "deg",
+          "wire": "float32 LE @12..15",
+          "consumers": [],
+          "benchConsumers": []
+        },
+        {
+          "name": "chassis_mode",
+          "offset": 16,
+          "bytes": 1,
+          "unit": "枚举",
+          "wire": "uint8（ARM 短枚举 1B）@16",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "键位/摇杆低半",
+          "offset": 17,
+          "bytes": 2,
+          "unit": "uint16",
+          "wire": "uint16 LE @17..18",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "鼠标X/摇杆高半",
+          "offset": 19,
+          "bytes": 2,
+          "unit": "int16",
+          "wire": "int16 LE @19..20",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "leg_length_target",
+          "offset": 21,
+          "bytes": 4,
+          "unit": "m",
+          "wire": "float32 LE @21..24",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "step_window_request",
+          "offset": 25,
+          "bytes": 4,
+          "unit": "计数",
+          "wire": "uint32 LE @25..28",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "jump_command",
+          "offset": 29,
+          "bytes": 1,
+          "unit": "枚举",
+          "wire": "uint8 @29",
+          "consumers": [],
+          "benchConsumers": []
+        },
+        {
+          "name": "park_command",
+          "offset": 30,
+          "bytes": 1,
+          "unit": "枚举",
+          "wire": "uint8 @30",
+          "consumers": [
+            "drive",
+            "yaw"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "spin_command",
+          "offset": 31,
+          "bytes": 1,
+          "unit": "int8",
+          "wire": "int8 @31",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "rc_forward",
+          "offset": 32,
+          "bytes": 1,
+          "unit": "枚举",
+          "wire": "uint8 @32",
+          "consumers": [
+            "drive"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "yaw_speed_ref ★",
+          "offset": 33,
+          "bytes": 4,
+          "unit": "rad 或 rad/s",
+          "wire": "float32 LE @33..36",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": []
+        },
+        {
+          "name": "yaw_enable",
+          "offset": 37,
+          "bytes": 1,
+          "unit": "0/1",
+          "wire": "uint8 @37",
+          "consumers": [
+            "yaw",
+            "drive"
+          ],
+          "benchConsumers": []
+        }
+      ],
+      "conditions": [
+        {
+          "title": "约 100 ms 无完整有效 0x312（CANComm 离线）",
+          "when": "CANCommIsOnline 为假（约 100 ms）"
+        },
+        {
+          "title": "正式键鼠累计角 50 ms 新鲜度超时 / 退出使能",
+          "when": "鼠标余量池输入非新鲜（>50 ms）或未使能/链路离线"
+        },
+        {
+          "title": "切换构建差异：bench-gimbal 接收但运动字段无人消费",
+          "when": "bench-gimbal 构建"
+        }
+      ],
+      "hardwareVerified": false
+    },
+    {
+      "id": "315",
+      "label": "姿态反馈",
+      "direction": "down",
+      "builds": {
+        "formal": true,
+        "bench": true
+      },
+      "tx": {
+        "symbol": "GimbalImuTxSend",
+        "path": "gimbal/application/debug_mode/gimbal_imu_tx.c",
+        "line": 35,
+        "endLine": 58
+      },
+      "rx": {
+        "symbol": "ReceiveImu / GimbalImuRxUpdate",
+        "path": "chassis/application/debug_mode/gimbal_imu_rx.c",
+        "line": 58,
+        "endLine": 135
+      },
+      "fields": [
+        {
+          "name": "yaw",
+          "offset": 0,
+          "bytes": 2,
+          "unit": "0.01 °/bit",
+          "wire": "int16 LE = lroundf(yaw_deg×100) @0..1",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": null
+        },
+        {
+          "name": "gyro_z",
+          "offset": 2,
+          "bytes": 2,
+          "unit": "mrad/s",
+          "wire": "int16 LE = lroundf(gyro_z×1000) @2..3",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": null
+        },
+        {
+          "name": "pitch",
+          "offset": 4,
+          "bytes": 2,
+          "unit": "0.01 °/bit",
+          "wire": "int16 LE = lroundf(pitch_deg×100) @4..5",
+          "consumers": [],
+          "benchConsumers": null
+        },
+        {
+          "name": "seq",
+          "offset": 6,
+          "bytes": 2,
+          "unit": "uint16",
+          "wire": "uint16 LE @6..7",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": null
+        }
+      ],
+      "conditions": [
+        {
+          "title": "20 ms 未收到有效新 0x315 → Yaw 撤力（读数保留末值）",
+          "when": "gimbal_imu_age_ms ≥ 20 ms（GIMBAL_IMU_TIMEOUT_MS）"
+        },
+        {
+          "title": "0x312 占用总线 / 邮箱满 / 数值越界 → 当拍丢弃",
+          "when": "command_busy=1 或 CAN1 邮箱满，或 |yaw/pitch|>180.001 / |gyro|>32.767 / pitch=NAN"
+        }
+      ],
+      "hardwareVerified": false
+    },
+    {
+      "id": "317",
+      "label": "视觉目标与使能",
+      "direction": "down",
+      "builds": {
+        "formal": false,
+        "bench": true
+      },
+      "tx": {
+        "symbol": "VisionTargetUpdate（0x317 段）",
+        "path": "gimbal/application/debug_mode/vision_target_tx.c",
+        "line": 63,
+        "endLine": 77
+      },
+      "rx": {
+        "symbol": "ReceiveTarget",
+        "path": "chassis/application/debug_mode/vision_target_rx.c",
+        "line": 43,
+        "endLine": 62
+      },
+      "fields": [
+        {
+          "name": "yaw",
+          "offset": 0,
+          "bytes": 4,
+          "unit": "rad",
+          "wire": "float32 LE @0..3",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "seq",
+          "offset": 4,
+          "bytes": 2,
+          "unit": "uint16",
+          "wire": "uint16 LE @4..5",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "mode / valid",
+          "offset": 6,
+          "bytes": 1,
+          "unit": "0/1/2→bool",
+          "wire": "uint8 @6",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "enable",
+          "offset": 7,
+          "bytes": 1,
+          "unit": "0/1",
+          "wire": "uint8 @7",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "title": "byte6=0 或目标位超时（但 byte7=1 心跳仍新鲜）→ 保持当前角不撤力",
+          "when": "s.valid=0 或 fresh_tick 龄 ≥80 ms，且 enable=1、0x317 心跳 <80 ms"
+        },
+        {
+          "title": "0x317 完全停发 ≥80 ms 或 byte7 enable=0（且鼠标源也无效）→ Yaw 撤力",
+          "when": "VisionBenchEnabled()=0 且 MouseYawLinkActive()=0（且非回正驱动覆盖）"
+        }
+      ],
+      "hardwareVerified": false
+    },
+    {
+      "id": "319",
+      "label": "视觉角速度与加速度前馈",
+      "direction": "down",
+      "builds": {
+        "formal": false,
+        "bench": true
+      },
+      "tx": {
+        "symbol": "VisionTargetUpdate（0x319 段 79–88 行）",
+        "path": "gimbal/application/debug_mode/vision_target_tx.c",
+        "line": 79,
+        "endLine": 88
+      },
+      "rx": {
+        "symbol": "ReceiveFeedforward",
+        "path": "chassis/application/debug_mode/vision_target_rx.c",
+        "line": 26,
+        "endLine": 41
+      },
+      "fields": [
+        {
+          "name": "seq",
+          "offset": 0,
+          "bytes": 2,
+          "unit": "uint16",
+          "wire": "uint16 LE @0..1（发送端 ff_seq）",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "yaw_vel",
+          "offset": 2,
+          "bytes": 2,
+          "unit": "mrad/s",
+          "wire": "int16 LE = round(v×1000) @2..3",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "yaw_acc",
+          "offset": 4,
+          "bytes": 4,
+          "unit": "rad/s²",
+          "wire": "float32 LE @4..7",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        }
+      ],
+      "conditions": [
+        {
+          "title": "失配时：seq 不等 / 0x319 超 80 ms / ff_valid=0",
+          "when": "s.seq != s.ff_seq，或 HAL_GetTick()−ff_tick ≥ 80 ms，或 ff_valid==0（如 acc 非有限）"
+        },
+        {
+          "title": "0x317 的 20 ms 心跳不带 0x319 → 靠 80 ms 新鲜窗桥接",
+          "when": "视觉源静止无新 s.count，云台按 20 ms 心跳重发 0x317"
+        }
+      ],
+      "hardwareVerified": false
+    },
+    {
+      "id": "31B",
+      "label": "台架鼠标偏航累计角",
+      "direction": "down",
+      "builds": {
+        "formal": false,
+        "bench": true
+      },
+      "tx": {
+        "symbol": "MouseBenchUpdate",
+        "path": "gimbal/application/debug_mode/mouse_bench.c",
+        "line": 97,
+        "endLine": 119
+      },
+      "rx": {
+        "symbol": "ReceiveMouseYaw",
+        "path": "chassis/application/debug_mode/mouse_yaw_rx.c",
+        "line": 28,
+        "endLine": 43
+      },
+      "fields": [
+        {
+          "name": "acc",
+          "offset": 0,
+          "bytes": 4,
+          "unit": "rad",
+          "wire": "float32 LE @0..3",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "seq",
+          "offset": 4,
+          "bytes": 2,
+          "unit": "uint16",
+          "wire": "uint16 LE @4..5",
+          "consumers": [],
+          "benchConsumers": []
+        },
+        {
+          "name": "valid",
+          "offset": 6,
+          "bytes": 1,
+          "unit": "0/1",
+          "wire": "uint8 @6",
+          "consumers": [
+            "yaw"
+          ],
+          "benchConsumers": [
+            "yaw"
+          ]
+        },
+        {
+          "name": "reserved",
+          "offset": 7,
+          "bytes": 1,
+          "unit": "uint8",
+          "wire": "0x00 @7",
+          "consumers": [],
+          "benchConsumers": []
+        }
+      ],
+      "conditions": [
+        {
+          "title": "30 ms 无新 0x31B / valid=0 → 清鼠标余账",
+          "when": "帧龄 ≥30 ms、valid==0、未收过包或 run=0"
+        }
+      ],
+      "hardwareVerified": false
+    },
+    {
+      "id": "31D",
+      "label": "回正零点装载（上行）",
+      "direction": "up",
+      "builds": {
+        "formal": false,
+        "bench": true
+      },
+      "tx": {
+        "symbol": "SendAlignFrame（由 YawHomeStep 调用）",
+        "path": "chassis/application/debug_mode/yaw_home.c",
+        "line": 50,
+        "endLine": 65
+      },
+      "rx": {
+        "symbol": "ReceiveImuZero / ImuYawZeroRxStep",
+        "path": "gimbal/application/debug_mode/imu_yaw_zero_rx.c",
+        "line": 35,
+        "endLine": 94
+      },
+      "fields": [
+        {
+          "name": "target_deg",
+          "offset": 0,
+          "bytes": 4,
+          "unit": "°",
+          "wire": "float32 LE @0..3",
+          "consumers": [
+            "imu"
+          ],
+          "benchConsumers": [
+            "imu"
+          ]
+        },
+        {
+          "name": "seq",
+          "offset": 4,
+          "bytes": 2,
+          "unit": "uint16",
+          "wire": "uint16 LE @4..5",
+          "consumers": [],
+          "benchConsumers": []
+        },
+        {
+          "name": "active",
+          "offset": 6,
+          "bytes": 1,
+          "unit": "0/1",
+          "wire": "uint8 @6",
+          "consumers": [
+            "imu"
+          ],
+          "benchConsumers": [
+            "imu"
+          ]
+        },
+        {
+          "name": "reserved",
+          "offset": 7,
+          "bytes": 1,
+          "unit": "uint8",
+          "wire": "0x00 @7",
+          "consumers": [],
+          "benchConsumers": []
+        }
+      ],
+      "conditions": [
+        {
+          "title": "50 ms 无新 0x31D 或 active=0 → 冻结偏置不回零",
+          "when": "cmd_rx 未见过、age ≥ 50 ms 或 active==0（含正常 settle 与中途断链）"
+        },
+        {
+          "title": "装载窗口内编码器/IMU 反馈丢失 → 进 S_FAULT 停发",
+          "when": "S_ALIGN 中 feedback_ok 不满足（编码器不在线或 0x315 IMU 离线）或超时 >5000 ms"
+        }
+      ],
+      "hardwareVerified": false
+    }
+  ],
+  "notes": [
+    "implemented 仅表示源码实现与入口，不代表本轮实机实测",
+    "所有分支人工逐条动态仿真未执行，条件与回退按源码静态核验记录",
+    "非边界零直连块已单列（边界代理、说明板与交互矩阵台不计入）"
+  ],
+  "navigationOrIsolatedNodes": [
+    {
+      "id": "tasks",
+      "sceneId": "docs",
+      "label": "启动与任务调度"
+    },
+    {
+      "id": "modes",
+      "sceneId": "docs",
+      "label": "正式版与台架入口"
+    },
+    {
+      "id": "docs_nav",
+      "sceneId": "root",
+      "label": "任务与协议资料"
+    }
+  ],
+  "unexpectedIsolated": []
+}
